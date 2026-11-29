@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="200" viewBox="0 0 600 200" fill="none">
+  <g stroke-linecap="round" stroke-linejoin="round">
+    <path d="M20 50c25-14 53-12 78 4v93c-25-16-53-18-78-4V50Z" fill="#263653" stroke="#A5B4FC" stroke-width="7"/>
+    <path d="M98 54c25-16 53-18 78-4v93c-25-14-53-12-78 4V54Z" fill="#263653" stroke="#A5B4FC" stroke-width="7"/>
+    <path d="M43 69c13-4 26-3 38 2M43 87c12-3 24-2 35 3M43 105c10-2 19-1 27 2M117 70c12-5 24-6 37-3M117 89c12-4 24-5 37-2M117 108c9-3 18-3 27-2" stroke="#818CF8" stroke-width="6"/>
+    <circle cx="98" cy="94" r="34" fill="#DDE5FF" stroke="#FBBF24" stroke-width="8"/>
+    <path d="M123 119l25 25" stroke="#FBBF24" stroke-width="12"/>
+    <path d="M82 82h7m9 0h18M82 94h7m9 0h18M82 106h7m9 0h18" stroke="#6366F1" stroke-width="6"/>
+  </g>
+  <text x="188" y="126" fill="#E0E7FF" font-family="system-ui, sans-serif" font-size="48" font-weight="700" letter-spacing="-1.5">Конспектолог</text>
+</svg>

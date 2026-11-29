@@ -1,28 +1,41 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import axios from "axios";
+import { CircleHelp } from "lucide-react";
 import { useDropzone } from "react-dropzone";
 import { BrowserRouter, Routes, Route, Navigate, useNavigate } from "react-router-dom";
 import { AuthProvider, useAuth } from "./AuthContext";
 import Login from "./Login";
+import FAQ from "./components/FAQ";
+import DocumentEditor from "./components/editor/DocumentEditor";
+import type { Note, Subject } from "./components/editor/editor.types";
 
 const API = "http://localhost:8000/api";
 
-type Note = { id: number; filename: string; status: string; text: string | null; subject?: string };
-
 function MainPage() {
   const [notes, setNotes] = useState<Note[]>([]);
+  const [subjects, setSubjects] = useState<Subject[]>([]);
   const [loading, setLoading] = useState(false);
   const [isInitialLoading, setIsInitialLoading] = useState(true);
+  const [activeTab, setActiveTab] = useState<"notes" | "subjects">("notes");
+  const [selectedSubject, setSelectedSubject] = useState<Subject | null>(null);
+  const [subjectName, setSubjectName] = useState("");
+  const [showSubjectCandidates, setShowSubjectCandidates] = useState(false);
   const [selectedNote, setSelectedNote] = useState<Note | null>(null);
   const [isEditing, setIsEditing] = useState(false);
+  const [showOcrEditor, setShowOcrEditor] = useState(false);
+  const [showFaq, setShowFaq] = useState(false);
   const [selectedPdfUrl, setSelectedPdfUrl] = useState<string | null>(null);
   const { token, logout } = useAuth();
   const navigate = useNavigate();
 
-  const api = axios.create({
-    baseURL: API,
-    headers: { Authorization: `Bearer ${token}` }
-  });
+  const api = useMemo(
+    () =>
+      axios.create({
+        baseURL: API,
+        headers: { Authorization: `Bearer ${token}` },
+      }),
+    [token],
+  );
 
   const loadNotes = () => {
     setIsInitialLoading(true);
@@ -32,23 +45,59 @@ function MainPage() {
       .finally(() => setIsInitialLoading(false));
   };
 
+  const loadSubjects = () => {
+    api.get<Subject[]>("/subjects")
+      .then((res) => setSubjects(res.data))
+      .catch(() => logout());
+  };
+
   useEffect(() => {
     if (!token) navigate("/login");
-    else loadNotes();
+    else {
+      loadNotes();
+      loadSubjects();
+    }
   }, [token]);
+
+  const handleCreateSubject = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const name = subjectName.trim();
+    if (!name) return;
+    try {
+      const response = await api.post<Subject>("/subjects", { name });
+      setSubjects((current) => [...current, response.data].sort((a, b) => a.name.localeCompare(b.name, "ru")));
+      setSelectedSubject(response.data);
+      setSubjectName("");
+    } catch (error: any) {
+      alert(error.response?.data?.detail || "Не удалось создать предмет");
+    }
+  };
+
+  const handleAssignSubject = async (note: Note, subject: string) => {
+    try {
+      const response = await api.patch<Note>(`/notes/${note.id}/subject`, { subject });
+      setNotes((current) => current.map((item) => item.id === note.id ? response.data : item));
+      setSelectedNote((current) => current?.id === note.id ? response.data : current);
+    } catch (error: any) {
+      alert(error.response?.data?.detail || "Не удалось изменить предмет конспекта");
+    }
+  };
 
   const closeViewer = () => {
     if (selectedPdfUrl) URL.revokeObjectURL(selectedPdfUrl);
     setSelectedPdfUrl(null);
     setSelectedNote(null);
     setIsEditing(false);
+    setShowOcrEditor(false);
   };
 
   const handleOpenNote = async (note: Note) => {
+    const isPdf = note.filename.toLowerCase().endsWith(".pdf");
     setIsEditing(false);
+    setShowOcrEditor(!isPdf);
     setSelectedNote(note);
 
-    if (note.filename.toLowerCase().endsWith(".pdf")) {
+    if (isPdf) {
       try {
         const response = await api.get(`/notes/${note.id}/file`, {
           responseType: "blob",
@@ -114,6 +163,34 @@ function MainPage() {
     }
   };
 
+  const renderNote = (note: Note) => {
+    const isPdf = note.filename.toLowerCase().endsWith(".pdf");
+    return (
+      <li key={note.id} onClick={() => handleOpenNote(note)} className="file-item clickable">
+        <div className="file-info">
+          <span>{isPdf ? "📄" : "📝"} {note.filename}</span>
+          <span className={`status-badge ${isPdf || note.status === "done" ? "status-done" : "status-pending"}`}>
+            {isPdf ? "PDF" : note.status === "done" ? "Готово" : "Ошибка OCR"}
+          </span>
+          <select
+            className="note-subject-select"
+            aria-label={`Предмет для конспекта ${note.filename}`}
+            value={note.subject || "Без предмета"}
+            onClick={(event) => event.stopPropagation()}
+            onChange={(event) => {
+              event.stopPropagation();
+              void handleAssignSubject(note, event.target.value);
+            }}
+          >
+            <option value="Без предмета">Без предмета</option>
+            {subjects.map((subject) => <option key={subject.id} value={subject.name}>{subject.name}</option>)}
+          </select>
+        </div>
+        <button onClick={(event) => handleDelete(note.id, event)} className="btn-icon" title="Удалить">🗑️</button>
+      </li>
+    );
+  };
+
   return (
     <div className="app-container">
       
@@ -151,8 +228,8 @@ function MainPage() {
   }
 
   .header {
-    background: rgba(30, 41, 59, 0.95);
-    border-bottom: 1px solid #334155;
+    background: #1D2A40;
+    border-bottom: 0;
     padding: 0 40px;
     height: 70px;
     display: flex;
@@ -161,16 +238,89 @@ function MainPage() {
     position: sticky;
     top: 0;
     z-index: 10;
-    box-shadow: 0 4px 15px rgba(0,0,0,0.2);
+    box-shadow: none;
   }
 
   .header-logo {
-    font-size: 22px;
-    font-weight: 800;
-    color: #a5b4fc;
     display: flex;
     align-items: center;
+    min-width: 0;
+  }
+
+  .header-logo img {
+    display: block;
+    width: auto;
+    height: 70px;
+    max-width: min(240px, 37vw);
+    object-fit: contain;
+  }
+
+  .header-actions {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .subject-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 12px;
+    margin: 20px 0 28px;
+  }
+
+  .subject-card {
+    background: #1e293b;
+    border: 1px solid #334155;
+    border-radius: 12px;
+    padding: 16px;
+    color: #f1f5f9;
+    text-align: left;
+    cursor: pointer;
+    transition: 0.2s;
+  }
+
+  .subject-card:hover,
+  .subject-card.active {
+    border-color: #818cf8;
+    background: #263653;
+  }
+
+  .subject-card-count {
+    display: block;
+    margin-top: 6px;
+    color: #cbd5e1;
+    font-size: 13px;
+  }
+
+  .subject-form {
+    display: flex;
     gap: 10px;
+    margin-top: 20px;
+  }
+
+  .subject-input,
+  .note-subject-select {
+    border: 1px solid #475569;
+    border-radius: 8px;
+    background: #0f172a;
+    color: #f8fafc;
+    padding: 9px 12px;
+    font: inherit;
+  }
+
+  .subject-input {
+    min-width: 0;
+    flex: 1;
+  }
+
+  .note-subject-select {
+    max-width: 180px;
+    padding: 6px 8px;
+    font-size: 13px;
+  }
+
+  .subject-section {
+    margin-top: 28px;
   }
 
   .btn-logout {
@@ -372,15 +522,46 @@ function MainPage() {
 
   .modal-header {
     display: flex;
+    flex-wrap: wrap;
     justify-content: space-between;
     align-items: center;
+    gap: 12px;
+  }
+
+  .modal-header-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 10px;
+    flex-shrink: 1;
+  }
+
+  .faq-header-button {
+    display: grid;
+    width: 38px;
+    height: 38px;
+    flex: 0 0 auto;
+    place-items: center;
+    color: #f8fafc;
+    background: #334155;
+    border: 1px solid #475569;
+    border-radius: 8px;
+    cursor: pointer;
+  }
+
+  .faq-header-button:hover {
+    background: #475569;
   }
 
   .modal-title {
+    flex: 1 1 180px;
+    min-width: 0;
     margin: 0;
     font-size: 22px;
     font-weight: 700;
     color: #f8fafc;
+    overflow-wrap: anywhere;
   }
 
   .modal-textarea {
@@ -448,7 +629,30 @@ function MainPage() {
     }
 
     .header-logo {
-      font-size: 18px;
+      height: 42px;
+      max-width: min(200px, 34vw);
+    }
+
+    .header-logo img {
+      height: 42px;
+      max-width: min(200px, 34vw);
+    -    background: #1D2A41;
+    +    background: #1e213d;    }
+
+    .header-actions {
+      gap: 8px;
+    }
+
+    .header-actions .btn-primary,
+    .header-actions .btn-secondary {
+      padding: 8px 10px;
+      font-size: 12px;
+    }
+
+    .header-actions .btn-secondary,
+    .header-actions .btn-logout {
+      padding: 8px 10px;
+      font-size: 12px;
     }
 
     .main-content {
@@ -457,6 +661,14 @@ function MainPage() {
 
     .dropzone {
       padding: 25px 15px;
+    }
+
+    .subject-form {
+      flex-direction: column;
+    }
+
+    .file-info {
+      flex-wrap: wrap;
     }
 
     .modal-content {
@@ -471,11 +683,36 @@ function MainPage() {
 
 
       <header className="header">
-        <div className="header-logo">📚 OCR Конспекты</div>
-        <button onClick={logout} className="btn-logout">Выйти</button>
+        <div className="header-logo">
+          <img src="/logo.svg" alt="Конспектолог" />
+        </div>
+        <nav className="header-actions" aria-label="Основная навигация">
+          <button
+            type="button"
+            onClick={() => setActiveTab("notes")}
+            className={activeTab === "notes" ? "btn-primary" : "btn-secondary"}
+            aria-current={activeTab === "notes" ? "page" : undefined}
+          >
+            Конспекты
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab("subjects")}
+            className={activeTab === "subjects" ? "btn-primary" : "btn-secondary"}
+            aria-current={activeTab === "subjects" ? "page" : undefined}
+          >
+            Предметы
+          </button>
+          <button type="button" onClick={() => setShowFaq(true)} className="btn-secondary">
+            <CircleHelp size={17} aria-hidden="true" /> Помощь
+          </button>
+          <button onClick={logout} className="btn-logout">Выйти</button>
+        </nav>
       </header>
 
       <main className="main-content">
+        {activeTab === "notes" ? (
+          <>
         <div {...getRootProps()} className={`dropzone ${isDragActive ? 'active' : ''}`}>
           <input {...getInputProps()} />
           {loading ? (
@@ -496,31 +733,129 @@ function MainPage() {
           </div>
         ) : (
           <ul className="file-list">
-            {notes.map((n) => {
-              const isPdf = n.filename.toLowerCase().endsWith(".pdf");
-              const canOpen = isPdf || n.status === "done";
-              return (
-                <li key={n.id} onClick={() => canOpen && handleOpenNote(n)} className={`file-item ${canOpen ? "clickable" : ""}`}>
-                  <div className="file-info">
-                    <span>{isPdf ? "📄" : "📝"} {n.filename}</span>
-                    <span className={`status-badge ${isPdf || n.status === "done" ? "status-done" : "status-pending"}`}>
-                      {isPdf ? "PDF" : n.status === "done" ? "Готово" : "Ошибка OCR"}
-                    </span>
-                  </div>
-                  <button onClick={(e) => handleDelete(n.id, e)} className="btn-icon" title="Удалить">🗑️</button>
-                </li>
-              );
-            })}
+            {notes.map(renderNote)}
           </ul>
+        )}
+          </>
+        ) : (
+          <section aria-labelledby="subjects-title">
+            <h2 id="subjects-title">Предметы</h2>
+            <form className="subject-form" onSubmit={handleCreateSubject}>
+              <input
+                className="subject-input"
+                value={subjectName}
+                onChange={(event) => setSubjectName(event.target.value)}
+                placeholder="Название нового предмета"
+                maxLength={80}
+                aria-label="Название нового предмета"
+              />
+              <button type="submit" className="btn-primary">Добавить предмет</button>
+            </form>
+
+            {subjects.length === 0 ? (
+              <p style={{ marginTop: 20, color: "var(--text-muted)" }}>Создайте предмет, чтобы собирать в нём конспекты.</p>
+            ) : (
+              <div className="subject-grid">
+                {subjects.map((subject) => {
+                  const count = notes.filter((note) => note.subject === subject.name).length;
+                  return (
+                    <button
+                      type="button"
+                      key={subject.id}
+                      className={`subject-card ${selectedSubject?.id === subject.id ? "active" : ""}`}
+                      onClick={() => {
+                        setSelectedSubject(subject);
+                        setShowSubjectCandidates(false);
+                      }}
+                    >
+                      <strong>{subject.name}</strong>
+                      <span className="subject-card-count">{count} конспектов</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {selectedSubject && (
+              <section className="subject-section" aria-labelledby="selected-subject-title">
+                <div className="modal-header">
+                  <h3 id="selected-subject-title" className="files-title">{selectedSubject.name}</h3>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    onClick={() => setShowSubjectCandidates((shown) => !shown)}
+                  >
+                    {showSubjectCandidates ? "Скрыть список" : "Добавить конспект"}
+                  </button>
+                </div>
+                {showSubjectCandidates && (
+                  <ul className="file-list">
+                    {notes.filter((note) => note.subject !== selectedSubject.name).length === 0 ? (
+                      <li style={{ color: "var(--text-muted)" }}>Нет других конспектов для добавления.</li>
+                    ) : notes.filter((note) => note.subject !== selectedSubject.name).map((note) => (
+                      <li key={note.id} className="file-item">
+                        <div className="file-info"><span>📝 {note.filename}</span></div>
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          onClick={() => void handleAssignSubject(note, selectedSubject.name)}
+                        >
+                          Переместить сюда
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <h3 className="files-title">Конспекты по предмету</h3>
+                {notes.filter((note) => note.subject === selectedSubject.name).length === 0 ? (
+                  <p style={{ color: "var(--text-muted)" }}>В этом предмете пока нет конспектов.</p>
+                ) : (
+                  <ul className="file-list">
+                    {notes.filter((note) => note.subject === selectedSubject.name).map(renderNote)}
+                  </ul>
+                )}
+              </section>
+            )}
+          </section>
         )}
       </main>
 
-      {selectedNote && (
+      {selectedNote && !selectedNote.filename.toLowerCase().endsWith(".pdf") && !showOcrEditor && (
+        <DocumentEditor
+          note={selectedNote}
+          api={api}
+          onClose={closeViewer}
+          onOpenFaq={() => setShowFaq(true)}
+          onReturnToOcr={() => setShowOcrEditor(true)}
+        />
+      )}
+
+      {selectedNote && (selectedNote.filename.toLowerCase().endsWith(".pdf") || showOcrEditor) && (
         <div className="modal-overlay" onClick={closeViewer}>
           <div className="modal-content" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <h2 className="modal-title">{selectedNote.filename}</h2>
-              <button onClick={closeViewer} style={{ background: '#334155', border: 'none', borderRadius: '50%', width: 32, height: 32, fontSize: 20, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#f8fafc' }}>×</button>
+              <div className="modal-header-actions">
+                {!selectedNote.filename.toLowerCase().endsWith(".pdf") && (
+                  <button
+                    type="button"
+                    onClick={() => setShowOcrEditor(false)}
+                    className="btn-secondary"
+                  >
+                    Редактировать изображение
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="faq-header-button"
+                  onClick={() => setShowFaq(true)}
+                  aria-label="Открыть помощь"
+                  title="Помощь"
+                >
+                  <CircleHelp size={19} aria-hidden="true" />
+                </button>
+                <button onClick={closeViewer} style={{ background: '#334155', border: 'none', borderRadius: '50%', width: 32, height: 32, fontSize: 20, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#f8fafc' }}>×</button>
+              </div>
             </div>
             {selectedNote.filename.toLowerCase().endsWith(".pdf") ? (
               selectedPdfUrl ? (
@@ -550,6 +885,8 @@ function MainPage() {
           </div>
         </div>
       )}
+
+      {showFaq && <FAQ onClose={() => setShowFaq(false)} />}
     </div>
   );
 }
