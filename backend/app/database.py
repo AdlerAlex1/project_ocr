@@ -1,3 +1,4 @@
+from sqlalchemy import inspect, text
 from sqlmodel import create_engine, Session
 from app.models import User, Note, NoteAsset, NoteAnnotation
 
@@ -13,3 +14,11 @@ def get_session():
 # Создаем таблицы при старте (для простоты в одном файле)
 from sqlmodel import SQLModel
 SQLModel.metadata.create_all(engine)
+
+# Add the nullable column to existing databases without inventing dates for old notes.
+with engine.begin() as connection:
+    note_columns = {
+        column["name"] for column in inspect(connection).get_columns("notes")
+    }
+    if "created_at" not in note_columns:
+        connection.execute(text("ALTER TABLE notes ADD COLUMN created_at DATETIME"))

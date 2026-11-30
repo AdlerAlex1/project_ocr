@@ -18,6 +18,10 @@ class Note(SQLModel, table=True):
     status: str  # "done", "error"
     user_id: int = Field(foreign_key="users.id", index=True)
     subject: str = "Без предмета"
+    created_at: datetime | None = Field(
+        default_factory=lambda: datetime.now(timezone.utc),
+        nullable=True,
+    )
 
 class NoteAsset(SQLModel, table=True):
     __tablename__ = "note_assets"

@@ -128,6 +128,21 @@ def get_annotation_response(annotation: NoteAnnotation | None) -> dict[str, Any]
     }
 
 
+def normalize_note_created_at(created_at: datetime | None) -> datetime | None:
+    if created_at is None:
+        return None
+    if created_at.tzinfo is None:
+        return created_at.replace(tzinfo=timezone.utc)
+    return created_at.astimezone(timezone.utc)
+
+
+def serialize_note(note: Note) -> dict[str, Any]:
+    return {
+        **note.model_dump(),
+        "created_at": normalize_note_created_at(note.created_at),
+    }
+
+
 def get_safe_asset_path(asset: NoteAsset) -> Path | None:
     if not ASSET_KEY_PATTERN.fullmatch(asset.storage_key):
         return None
@@ -182,11 +197,12 @@ async def list_notes(
     session: Session = Depends(get_session),
     current_user: User = Depends(get_current_user),
 ):
-    return session.exec(
+    notes = session.exec(
         select(Note)
         .where(Note.user_id == current_user.id)
         .order_by(Note.id.desc())
     ).all()
+    return [serialize_note(note) for note in notes]
 
 
 @router.post("/notes")
@@ -205,6 +221,8 @@ async def upload_note(
     if len(content) > MAX_FILE_SIZE:
         raise HTTPException(status_code=400, detail="Максимальный размер файла — 10 МБ")
 
+    created_at = datetime.now(timezone.utc)
+
     # PDF сохраняется как документ: OCR для него не запускается.
     if suffix == ".pdf":
         if b"%PDF-" not in content[:1024]:
@@ -216,6 +234,7 @@ async def upload_note(
             status="pdf",
             user_id=current_user.id,
             subject="Без предмета",
+            created_at=created_at,
         )
 
         try:
@@ -242,6 +261,7 @@ async def upload_note(
             "text": new_note.text,
             "status": new_note.status,
             "subject": new_note.subject,
+            "created_at": normalize_note_created_at(new_note.created_at),
         }
 
     expected_image = IMAGE_FORMATS.get(suffix)
@@ -299,6 +319,7 @@ async def upload_note(
         status=status_,
         user_id=current_user.id,
         subject="Без предмета",
+        created_at=created_at,
     )
 
     try:
@@ -331,6 +352,7 @@ async def upload_note(
         "status": new_note.status,
         "subject": new_note.subject,
         "ocr_error": ocr_error,
+        "created_at": normalize_note_created_at(new_note.created_at),
     }
 
 
