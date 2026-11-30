@@ -4,6 +4,7 @@ export interface Note {
   status: string;
   text: string | null;
   subject?: string;
+  created_at?: string | null;
 }
 
 export type EditorTool =

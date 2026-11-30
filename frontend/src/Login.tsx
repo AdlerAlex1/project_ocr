@@ -3,6 +3,7 @@ import { useState, FormEvent } from "react";
 import axios from "axios";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "./AuthContext";
+import "./login.css";
 
 const API = "http://localhost:8000/api";
 
@@ -57,83 +58,44 @@ export default function Login() {
   };
 
   return (
-    <div style={{
-      minHeight: "100vh",
-      display: "flex",
-      justifyContent: "center",
-      alignItems: "center",
-      background: "#f1f5f9",
-      padding: 20,
-      fontFamily: "Arial, sans-serif"
-    }}>
-      <form
-        onSubmit={handleSubmit}
-        style={{
-          width: "100%",
-          maxWidth: 380,
-          background: "white",
-          padding: 32,
-          borderRadius: 16,
-          boxShadow: "0 10px 30px rgba(0,0,0,0.08)"
-        }}
-      >
-        <h2 style={{ textAlign: "center", color: "#4F46E5" }}>
+    <main className="login-page">
+      <form className="login-card" onSubmit={handleSubmit}>
+        <h2 className="login-brand">
           📚 OCR Конспекты
         </h2>
 
-        <h3 style={{ textAlign: "center" }}>
+        <h3 className="login-title">
           {isRegister ? "Регистрация" : "Вход"}
         </h3>
 
-        <label>Email</label>
+        <label className="login-label" htmlFor="login-email">Email</label>
         <input
+          id="login-email"
           type="email"
           value={email}
           onChange={(e) => setEmail(e.target.value)}
           required
-          style={{
-            width: "100%",
-            padding: 12,
-            margin: "8px 0 18px",
-            boxSizing: "border-box",
-            border: "1px solid #cbd5e1",
-            borderRadius: 8
-          }}
+          className="login-input"
         />
 
-        <label>Пароль</label>
+        <label className="login-label" htmlFor="login-password">Пароль</label>
         <input
+          id="login-password"
           type="password"
           value={password}
           onChange={(e) => setPassword(e.target.value)}
           required
-          style={{
-            width: "100%",
-            padding: 12,
-            margin: "8px 0 18px",
-            boxSizing: "border-box",
-            border: "1px solid #cbd5e1",
-            borderRadius: 8
-          }}
+          className="login-input"
         />
 
         {error && (
-          <p style={{ color: "#dc2626", fontSize: 14 }}>{error}</p>
+          <p className="login-error" role="alert">{error}</p>
         )}
 
         <button
           type="submit"
           disabled={loading}
-          style={{
-            width: "100%",
-            padding: 12,
-            background: "#4F46E5",
-            color: "white",
-            border: "none",
-            borderRadius: 8,
-            cursor: "pointer",
-            fontSize: 16
-          }}
+          className="login-submit"
         >
           {loading
             ? "Подождите..."
@@ -142,7 +104,7 @@ export default function Login() {
               : "Войти"}
         </button>
 
-        <p style={{ textAlign: "center", marginTop: 20 }}>
+        <p className="login-switch">
           {isRegister ? "Уже есть аккаунт?" : "Нет аккаунта?"}
           {" "}
           <button
@@ -151,18 +113,12 @@ export default function Login() {
               setIsRegister(!isRegister);
               setError("");
             }}
-            style={{
-              border: "none",
-              background: "none",
-              color: "#4F46E5",
-              cursor: "pointer",
-              fontWeight: "bold"
-            }}
+            className="login-switch-button"
           >
             {isRegister ? "Войти" : "Регистрация"}
           </button>
         </p>
       </form>
-    </div>
+    </main>
   );
 }

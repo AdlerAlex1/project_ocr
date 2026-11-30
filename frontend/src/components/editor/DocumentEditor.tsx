@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import axios, { type AxiosInstance } from "axios";
-import { CircleHelp, FileImage, X } from "lucide-react";
+import { CircleHelp, Download, FileImage, X } from "lucide-react";
 import EditorCanvas, { type EditorCanvasHandle } from "./EditorCanvas";
 import EditorToolbar from "./EditorToolbar";
 import type {
@@ -57,6 +57,26 @@ async function getLoadError(error: unknown): Promise<string> {
   return "Не удалось загрузить исходное изображение.";
 }
 
+function getEditedImageFilename(filename: string | null | undefined): string {
+  const basename = filename?.split(/[\\/]/).pop()?.trim() ?? "";
+  if (!basename) return "edited_image.png";
+
+  const extensionIndex = basename.lastIndexOf(".");
+  const name =
+    extensionIndex > 0 ? basename.slice(0, extensionIndex) : basename;
+  const safeName = [...name]
+    .map((character) =>
+      character.charCodeAt(0) < 32 || '<>:"/\\|?*'.includes(character)
+        ? "_"
+        : character,
+    )
+    .join("")
+    .trim()
+    .replace(/[. ]+$/g, "");
+
+  return safeName ? `${safeName}_edited.png` : "edited_image.png";
+}
+
 const SAVE_DELAY_MS = 1500;
 
 export default function DocumentEditor({
@@ -74,6 +94,7 @@ export default function DocumentEditor({
   const [annotationLoadError, setAnnotationLoadError] = useState<string | null>(null);
   const [annotationRestoreError, setAnnotationRestoreError] = useState<string | null>(null);
   const [annotationLoadAttempt, setAnnotationLoadAttempt] = useState(0);
+  const [exportError, setExportError] = useState<string | null>(null);
   const [saveStatus, setSaveStatus] = useState<SaveStatus>("loading");
   const [saveError, setSaveError] = useState<string | null>(null);
   const [isClosing, setIsClosing] = useState(false);
@@ -207,6 +228,25 @@ export default function DocumentEditor({
     setAnnotationRestoreError(message);
   }, []);
 
+  const handleDownloadPng = useCallback(async () => {
+    setExportError(null);
+    const editorCanvas = canvasRef.current;
+    if (!editorCanvas) {
+      setExportError("Редактор ещё не готов к скачиванию изображения.");
+      return;
+    }
+
+    try {
+      await editorCanvas.downloadPng(getEditedImageFilename(note.filename));
+    } catch (error: unknown) {
+      setExportError(
+        error instanceof Error
+          ? error.message
+          : "Не удалось подготовить изображение для скачивания.",
+      );
+    }
+  }, [note.filename]);
+
   const retryAnnotationLoad = useCallback(() => {
     setAnnotations(null);
     setAnnotationsLoaded(false);
@@ -326,6 +366,23 @@ export default function DocumentEditor({
             >
               <CircleHelp size={19} aria-hidden="true" />
             </button>
+            <button
+              type="button"
+              className="editor-download-button"
+              onClick={() => void handleDownloadPng()}
+              disabled={
+                isClosing ||
+                saveStatus === "loading" ||
+                !fileUrl ||
+                !annotationsLoaded ||
+                Boolean(loadError || annotationLoadError || annotationRestoreError)
+              }
+              aria-label="Скачать изображение"
+              title="Скачать изображение"
+            >
+              <Download size={18} aria-hidden="true" />
+              <span>Скачать изображение</span>
+            </button>
             <span
               className={`editor-save-notice editor-save-${saveStatus}`}
               role="status"
@@ -354,6 +411,12 @@ export default function DocumentEditor({
             </button>
           </div>
         </header>
+
+        {exportError && (
+          <p className="editor-export-error" role="alert">
+            {exportError}
+          </p>
+        )}
 
         <div className="document-editor-layout">
           <EditorToolbar

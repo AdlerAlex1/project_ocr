@@ -15,6 +15,7 @@ import {
   Path,
   PencilBrush,
   Rect,
+  StaticCanvas,
 } from "fabric";
 import type { CanvasEvents, FabricObject } from "fabric";
 import type {
@@ -45,6 +46,7 @@ export interface EditorCanvasHandle {
   undo: () => void;
   redo: () => void;
   deleteSelected: () => void;
+  downloadPng: (filename: string) => Promise<void>;
 }
 
 interface ImageDimensions {
@@ -124,6 +126,91 @@ function applyCanvasLayout(canvas: Canvas, layout: CanvasLayout): void {
   canvas.setDimensions({ width: layout.width, height: layout.height });
   canvas.setViewportTransform(layout.viewportTransform);
   canvas.calcOffset();
+}
+
+function getExportBounds(
+  canvas: Canvas,
+  image: ImageDimensions,
+): { left: number; top: number; width: number; height: number } {
+  let left = 0;
+  let top = 0;
+  let right = image.width;
+  let bottom = image.height;
+
+  for (const object of canvas.getObjects()) {
+    if (!object.visible || object.opacity === 0) continue;
+
+    const bounds = object.getBoundingRect();
+    const values = [bounds.left, bounds.top, bounds.width, bounds.height];
+    if (!values.every(Number.isFinite)) {
+      throw new Error("Не удалось определить границы аннотаций.");
+    }
+
+    left = Math.min(left, Math.floor(bounds.left));
+    top = Math.min(top, Math.floor(bounds.top));
+    right = Math.max(right, Math.ceil(bounds.left + bounds.width));
+    bottom = Math.max(bottom, Math.ceil(bounds.top + bounds.height));
+  }
+
+  return { left, top, width: right - left, height: bottom - top };
+}
+
+async function downloadCanvasPng(
+  canvas: Canvas,
+  image: HTMLImageElement,
+  dimensions: ImageDimensions,
+  filename: string,
+): Promise<void> {
+  if (!image.complete || image.naturalWidth !== dimensions.width) {
+    throw new Error("Исходное изображение ещё не готово к экспорту.");
+  }
+
+  const bounds = getExportBounds(canvas, dimensions);
+  const overlay = new StaticCanvas(document.createElement("canvas"), {
+    width: bounds.width,
+    height: bounds.height,
+    enableRetinaScaling: false,
+    renderOnAddRemove: false,
+  });
+
+  try {
+    await overlay.loadFromJSON(canvas.toJSON());
+    overlay.setViewportTransform([1, 0, 0, 1, -bounds.left, -bounds.top]);
+    overlay.renderAll();
+
+    const output = document.createElement("canvas");
+    output.width = bounds.width;
+    output.height = bounds.height;
+    const context = output.getContext("2d");
+    if (!context) throw new Error("Не удалось подготовить PNG для скачивания.");
+
+    context.drawImage(
+      image,
+      -bounds.left,
+      -bounds.top,
+      dimensions.width,
+      dimensions.height,
+    );
+    context.drawImage(overlay.lowerCanvasEl, 0, 0);
+
+    const blob = await new Promise<Blob>((resolve, reject) => {
+      output.toBlob((result) => {
+        if (result) resolve(result);
+        else reject(new Error("Браузер не смог создать PNG-файл."));
+      }, "image/png");
+    });
+
+    const objectUrl = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = objectUrl;
+    link.download = filename;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+  } finally {
+    await overlay.dispose();
+  }
 }
 
 interface ShapeDrag {
@@ -343,8 +430,16 @@ const EditorCanvas = forwardRef<EditorCanvasHandle, EditorCanvasProps>(
           }
         },
         deleteSelected,
+        downloadPng: async (filename) => {
+          const canvas = fabricCanvasRef.current;
+          const image = imageRef.current;
+          if (!canvas || !image || !dimensions || !canvasReadyRef.current) {
+            throw new Error("Редактор ещё не готов к скачиванию изображения.");
+          }
+          await downloadCanvasPng(canvas, image, dimensions, filename);
+        },
       }),
-      [deleteSelected, restoreHistory],
+      [deleteSelected, dimensions, restoreHistory],
     );
 
     useEffect(() => {

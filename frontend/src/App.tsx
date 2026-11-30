@@ -1,15 +1,44 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import axios from "axios";
-import { CircleHelp } from "lucide-react";
+import { CircleHelp, UserRound } from "lucide-react";
 import { useDropzone } from "react-dropzone";
 import { BrowserRouter, Routes, Route, Navigate, useNavigate } from "react-router-dom";
 import { AuthProvider, useAuth } from "./AuthContext";
 import Login from "./Login";
+import AccountDashboard from "./components/AccountDashboard";
 import FAQ from "./components/FAQ";
 import DocumentEditor from "./components/editor/DocumentEditor";
-import type { Note } from "./components/editor/editor.types";
+import type { Note, NoteAnnotations } from "./components/editor/editor.types";
 
 const API = "http://localhost:8000/api";
+
+function getEmailFromToken(token: string | null): string | null {
+  const encodedPayload = token?.split(".")[1];
+  if (!encodedPayload) return null;
+
+  try {
+    const base64 = encodedPayload.replace(/-/g, "+").replace(/_/g, "/");
+    const paddedBase64 = base64.padEnd(Math.ceil(base64.length / 4) * 4, "=");
+    const payloadText = new TextDecoder().decode(
+      Uint8Array.from(atob(paddedBase64), (character) =>
+        character.charCodeAt(0),
+      ),
+    );
+    const payload: unknown = JSON.parse(payloadText);
+    if (
+      typeof payload === "object" &&
+      payload !== null &&
+      "sub" in payload &&
+      typeof payload.sub === "string"
+    ) {
+      return payload.sub;
+    }
+  } catch {
+    return null;
+  }
+
+  return null;
+}
 
 function MainPage() {
   const [notes, setNotes] = useState<Note[]>([]);
@@ -19,9 +48,16 @@ function MainPage() {
   const [isEditing, setIsEditing] = useState(false);
   const [showOcrEditor, setShowOcrEditor] = useState(false);
   const [showFaq, setShowFaq] = useState(false);
+  const [showAccount, setShowAccount] = useState(false);
+  const [annotationCount, setAnnotationCount] = useState<number | null>(null);
+  const [isAnnotationStatsLoading, setIsAnnotationStatsLoading] = useState(false);
+  const [annotationStatsError, setAnnotationStatsError] = useState<string | null>(null);
+  const [annotationStatsRetry, setAnnotationStatsRetry] = useState(0);
   const [selectedPdfUrl, setSelectedPdfUrl] = useState<string | null>(null);
   const { token, logout } = useAuth();
   const navigate = useNavigate();
+  const notesHeadingRef = useRef<HTMLHeadingElement>(null);
+  const userEmail = useMemo(() => getEmailFromToken(token), [token]);
 
   const api = useMemo(
     () =>
@@ -44,6 +80,68 @@ function MainPage() {
     if (!token) navigate("/login");
     else loadNotes();
   }, [token]);
+
+  useEffect(() => {
+    if (!showAccount || isInitialLoading) return;
+
+    let isActive = true;
+    const imageNotes = notes.filter(
+      (note) => !note.filename.toLowerCase().endsWith(".pdf"),
+    );
+
+    void Promise.all(
+      imageNotes.map((note) =>
+        api.get<NoteAnnotations | null>(`/notes/${note.id}/annotations`),
+      ),
+    )
+      .then((responses) => {
+        if (isActive) {
+          setAnnotationCount(
+            responses.filter(({ data }) => data !== null).length,
+          );
+        }
+      })
+      .catch(() => {
+        if (isActive) {
+          setAnnotationCount(null);
+          setAnnotationStatsError(
+            "Не удалось загрузить статистику аннотаций.",
+          );
+        }
+      })
+      .finally(() => {
+        if (isActive) setIsAnnotationStatsLoading(false);
+      });
+
+    return () => {
+      isActive = false;
+    };
+  }, [api, annotationStatsRetry, isInitialLoading, notes, showAccount]);
+
+  const openAccount = () => {
+    setAnnotationCount(null);
+    setAnnotationStatsError(null);
+    setIsAnnotationStatsLoading(true);
+    setAnnotationStatsRetry((retry) => retry + 1);
+    setShowAccount(true);
+  };
+
+  const retryAnnotationStats = () => {
+    setAnnotationCount(null);
+    setAnnotationStatsError(null);
+    setIsAnnotationStatsLoading(true);
+    setAnnotationStatsRetry((retry) => retry + 1);
+  };
+
+  const openNotesFromAccount = () => {
+    setShowAccount(false);
+    window.requestAnimationFrame(() => {
+      notesHeadingRef.current?.scrollIntoView({
+        behavior: "smooth",
+        block: "start",
+      });
+    });
+  };
 
   const closeViewer = () => {
     if (selectedPdfUrl) URL.revokeObjectURL(selectedPdfUrl);
@@ -188,22 +286,6 @@ function MainPage() {
     display: flex;
     align-items: center;
     gap: 12px;
-  }
-
-  .btn-logout {
-    background: #334155;
-    color: #f8fafc;
-    border: 1px solid #475569;
-    padding: 9px 18px;
-    border-radius: 8px;
-    cursor: pointer;
-    font-size: 14px;
-    font-weight: 600;
-    transition: 0.2s;
-  }
-
-  .btn-logout:hover {
-    background: #475569;
   }
 
   .main-content {
@@ -503,8 +585,7 @@ function MainPage() {
       gap: 8px;
     }
 
-    .header-actions .btn-secondary,
-    .header-actions .btn-logout {
+    .header-actions .btn-secondary {
       padding: 8px 10px;
       font-size: 12px;
     }
@@ -534,7 +615,14 @@ function MainPage() {
           <button type="button" onClick={() => setShowFaq(true)} className="btn-secondary">
             <CircleHelp size={17} aria-hidden="true" /> Помощь
           </button>
-          <button onClick={logout} className="btn-logout">Выйти</button>
+          <button
+            type="button"
+            onClick={openAccount}
+            className="btn-secondary btn-account"
+          >
+            <UserRound size={17} aria-hidden="true" />
+            <span>Личный кабинет</span>
+          </button>
         </nav>
       </header>
 
@@ -548,7 +636,9 @@ function MainPage() {
           )}
         </div>
 
-        <h3 className="files-title">История загрузок</h3>
+        <h3 className="files-title" id="notes-list" ref={notesHeadingRef}>
+          История загрузок
+        </h3>
 
         {isInitialLoading ? (
           <div><div className="skeleton"></div><div className="skeleton"></div><div className="skeleton"></div></div>
@@ -644,6 +734,27 @@ function MainPage() {
       )}
 
       {showFaq && <FAQ onClose={() => setShowFaq(false)} />}
+      {showAccount && (
+        <AccountDashboard
+          email={userEmail}
+          notes={notes}
+          isNotesLoading={isInitialLoading}
+          annotationCount={annotationCount}
+          isAnnotationStatsLoading={isAnnotationStatsLoading}
+          annotationStatsError={annotationStatsError}
+          onClose={() => setShowAccount(false)}
+          onOpenNotes={openNotesFromAccount}
+          onOpenFaq={() => {
+            setShowAccount(false);
+            setShowFaq(true);
+          }}
+          onRetryAnnotations={retryAnnotationStats}
+          onLogout={() => {
+            setShowAccount(false);
+            logout();
+          }}
+        />
+      )}
     </div>
   );
 }
