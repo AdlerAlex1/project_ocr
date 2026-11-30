@@ -1,0 +1,99 @@
+```gitignore
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.env
+.env.*
+!.env.example
+
+# Базы данных
+*.db
+*.sqlite
+*.sqlite3
+
+# Загруженные фотографии
+uploads/
+media/
+
+# Frontend
+node_modules/
+.next/
+dist/
+build/
+coverage/
+
+# Системные файлы
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# Логи
+*.log
+```
+authorized_key.json
+*.json
+.env
+*.db
+uploads/
+__pycache__/
+.venv/
+venv/
+node_modules/
+# Local test and assistant files
+Skill.md
+frontend/mcp_test.txt
+
+# Python virtual environments
+.venv/
+venv/
+env/
+ENV/
+
+# Python cache
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Python build files
+build/
+dist/
+*.egg-info/
+.eggs/
+
+# Testing and coverage
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# Type checkers and linters
+.mypy_cache/
+.ruff_cache/
+.pyright/
+.dmypy.json
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+
+# IDE
+.idea/
+.vscode/
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+
+# Temporary files
+*.tmp
+*.bak
