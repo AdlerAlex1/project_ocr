@@ -1,16 +1,47 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import type { FormEvent } from "react";
 import axios from "axios";
-import { CircleHelp, UserRound } from "lucide-react";
+import { BookOpen, CircleHelp, Plus, UserRound } from "lucide-react";
 import { useDropzone } from "react-dropzone";
 import { BrowserRouter, Routes, Route, Navigate, useNavigate } from "react-router-dom";
 import { AuthProvider, useAuth } from "./AuthContext";
+import { PreferencesProvider, usePreferences } from "./PreferencesContext";
+import "./App.css";
 import Login from "./Login";
 import AccountDashboard from "./components/AccountDashboard";
 import FAQ from "./components/FAQ";
 import DocumentEditor from "./components/editor/DocumentEditor";
-import type { Note, NoteAnnotations } from "./components/editor/editor.types";
+import type {
+  Note,
+  NoteAnnotations,
+  Subject,
+} from "./components/editor/editor.types";
 
 const API = "http://localhost:8000/api";
+const DEFAULT_SUBJECT = "Без предмета";
+
+interface UserProfile {
+  email: string;
+  username: string | null;
+}
+
+interface ProfileUpdateResponse extends UserProfile {
+  access_token: string;
+}
+
+function getApiError(error: unknown, fallback: string): string {
+  if (!axios.isAxiosError(error)) return fallback;
+  const data: unknown = error.response?.data;
+  if (
+    typeof data === "object" &&
+    data !== null &&
+    "detail" in data &&
+    typeof data.detail === "string"
+  ) {
+    return data.detail;
+  }
+  return fallback;
+}
 
 function getEmailFromToken(token: string | null): string | null {
   const encodedPayload = token?.split(".")[1];
@@ -42,6 +73,18 @@ function getEmailFromToken(token: string | null): string | null {
 
 function MainPage() {
   const [notes, setNotes] = useState<Note[]>([]);
+  const [subjects, setSubjects] = useState<Subject[]>([]);
+  const [activeSection, setActiveSection] = useState<"notes" | "subjects">(
+    "notes",
+  );
+  const [selectedSubject, setSelectedSubject] = useState<Subject | null>(null);
+  const [showSubjectCandidates, setShowSubjectCandidates] = useState(false);
+  const [subjectName, setSubjectName] = useState("");
+  const [selectedUploadSubject, setSelectedUploadSubject] =
+    useState(DEFAULT_SUBJECT);
+  const [subjectsLoading, setSubjectsLoading] = useState(true);
+  const [subjectError, setSubjectError] = useState<string | null>(null);
+  const [isCreatingSubject, setIsCreatingSubject] = useState(false);
   const [loading, setLoading] = useState(false);
   const [isInitialLoading, setIsInitialLoading] = useState(true);
   const [selectedNote, setSelectedNote] = useState<Note | null>(null);
@@ -54,10 +97,50 @@ function MainPage() {
   const [annotationStatsError, setAnnotationStatsError] = useState<string | null>(null);
   const [annotationStatsRetry, setAnnotationStatsRetry] = useState(0);
   const [selectedPdfUrl, setSelectedPdfUrl] = useState<string | null>(null);
-  const { token, logout } = useAuth();
+  const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [isProfileLoading, setIsProfileLoading] = useState(false);
+  const [profileLoadError, setProfileLoadError] = useState<string | null>(null);
+  const [visibleNoteCount, setVisibleNoteCount] = useState(0);
+  const { token, login, logout } = useAuth();
+  const {
+    preferences,
+    isLoaded: arePreferencesLoaded,
+    updatePreferences,
+  } = usePreferences();
   const navigate = useNavigate();
   const notesHeadingRef = useRef<HTMLHeadingElement>(null);
+  const preferencesIdentityRef = useRef<string | null>(null);
+  const sectionRestoreRef = useRef(false);
   const userEmail = useMemo(() => getEmailFromToken(token), [token]);
+  const sortedNotes = useMemo(() => {
+    const ordered = [...notes];
+    if (preferences.note_sort === "title") {
+      return ordered.sort((first, second) =>
+        first.filename.localeCompare(second.filename, "ru", {
+          sensitivity: "base",
+        }),
+      );
+    }
+
+    return ordered.sort((first, second) => {
+      const firstDate = first.created_at
+        ? new Date(first.created_at).getTime()
+        : 0;
+      const secondDate = second.created_at
+        ? new Date(second.created_at).getTime()
+        : 0;
+      return preferences.note_sort === "newest"
+        ? secondDate - firstDate
+        : firstDate - secondDate;
+    });
+  }, [notes, preferences.note_sort]);
+  const displayedNotes =
+    preferences.notes_per_page === 0
+      ? sortedNotes
+      : sortedNotes.slice(
+          0,
+          Math.max(preferences.notes_per_page, visibleNoteCount),
+        );
 
   const api = useMemo(
     () =>
@@ -76,10 +159,111 @@ function MainPage() {
       .finally(() => setIsInitialLoading(false));
   };
 
+  const loadSubjects = () => {
+    setSubjectsLoading(true);
+    api.get<Subject[]>("/subjects")
+      .then(({ data }) => {
+        setSubjects(data);
+        setSubjectError(null);
+      })
+      .catch((error: unknown) => {
+        setSubjectError(getApiError(error, "Не удалось загрузить предметы."));
+      })
+      .finally(() => setSubjectsLoading(false));
+  };
+
   useEffect(() => {
     if (!token) navigate("/login");
-    else loadNotes();
-  }, [token]);
+    else {
+      loadNotes();
+      loadSubjects();
+    }
+  }, [api, token]);
+
+  useEffect(() => {
+    if (!arePreferencesLoaded) return;
+    const identity = userEmail ?? "guest";
+    if (preferencesIdentityRef.current === identity) return;
+
+    preferencesIdentityRef.current = identity;
+    sectionRestoreRef.current = true;
+    setActiveSection(
+      preferences.remember_last_section ? preferences.last_section : "notes",
+    );
+  }, [
+    arePreferencesLoaded,
+    preferences.last_section,
+    preferences.remember_last_section,
+    userEmail,
+  ]);
+
+  useEffect(() => {
+    if (!arePreferencesLoaded) return;
+    if (sectionRestoreRef.current) {
+      sectionRestoreRef.current = false;
+      return;
+    }
+    if (preferences.remember_last_section) {
+      updatePreferences({ last_section: activeSection });
+    }
+  }, [
+    activeSection,
+    arePreferencesLoaded,
+    preferences.remember_last_section,
+    updatePreferences,
+  ]);
+
+  useEffect(() => {
+    setVisibleNoteCount(
+      preferences.notes_per_page === 0
+        ? notes.length
+        : preferences.notes_per_page,
+    );
+  }, [notes.length, preferences.note_sort, preferences.notes_per_page]);
+
+  const handleCreateSubject = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const name = subjectName.trim();
+    if (!name || isCreatingSubject) return;
+
+    setIsCreatingSubject(true);
+    setSubjectError(null);
+    try {
+      const { data } = await api.post<Subject>("/subjects", { name });
+      setSubjects((current) =>
+        [...current, data].sort((first, second) =>
+          first.name.localeCompare(second.name, "ru"),
+        ),
+      );
+      setSelectedSubject(data);
+      setSubjectName("");
+      setShowSubjectCandidates(false);
+    } catch (error: unknown) {
+      setSubjectError(getApiError(error, "Не удалось создать предмет."));
+    } finally {
+      setIsCreatingSubject(false);
+    }
+  };
+
+  const handleAssignSubject = async (note: Note, subject: string) => {
+    setSubjectError(null);
+    try {
+      const { data } = await api.patch<Note>(
+        `/notes/${note.id}/subject`,
+        { subject },
+      );
+      setNotes((current) =>
+        current.map((item) => (item.id === note.id ? data : item)),
+      );
+      setSelectedNote((current) =>
+        current?.id === note.id ? data : current,
+      );
+    } catch (error: unknown) {
+      setSubjectError(
+        getApiError(error, "Не удалось изменить предмет конспекта."),
+      );
+    }
+  };
 
   useEffect(() => {
     if (!showAccount || isInitialLoading) return;
@@ -118,10 +302,54 @@ function MainPage() {
     };
   }, [api, annotationStatsRetry, isInitialLoading, notes, showAccount]);
 
+  useEffect(() => {
+    if (!showAccount) return;
+
+    let isActive = true;
+    setIsProfileLoading(true);
+    setProfileLoadError(null);
+    api.get<UserProfile>("/users/me")
+      .then(({ data }) => {
+        if (isActive) setProfile(data);
+      })
+      .catch((error: unknown) => {
+        if (isActive) {
+          setProfileLoadError(
+            getApiError(error, "Не удалось загрузить данные профиля."),
+          );
+        }
+      })
+      .finally(() => {
+        if (isActive) setIsProfileLoading(false);
+      });
+
+    return () => {
+      isActive = false;
+    };
+  }, [api, showAccount]);
+
+  const handleSaveProfile = async (email: string, username: string) => {
+    try {
+      const { data } = await api.patch<ProfileUpdateResponse>("/users/me", {
+        email,
+        username,
+      });
+      login(data.access_token);
+      setProfile({ email: data.email, username: data.username });
+      setProfileLoadError(null);
+    } catch (error: unknown) {
+      throw new Error(
+        getApiError(error, "Не удалось сохранить изменения профиля."),
+      );
+    }
+  };
+
   const openAccount = () => {
     setAnnotationCount(null);
     setAnnotationStatsError(null);
     setIsAnnotationStatsLoading(true);
+    setIsProfileLoading(true);
+    setProfileLoadError(null);
     setAnnotationStatsRetry((retry) => retry + 1);
     setShowAccount(true);
   };
@@ -135,6 +363,7 @@ function MainPage() {
 
   const openNotesFromAccount = () => {
     setShowAccount(false);
+    setActiveSection("notes");
     window.requestAnimationFrame(() => {
       notesHeadingRef.current?.scrollIntoView({
         behavior: "smooth",
@@ -189,6 +418,7 @@ function MainPage() {
       setLoading(true);
       const formData = new FormData();
       formData.append("file", files[0]);
+      formData.append("subject", selectedUploadSubject);
       try {
         await api.post("/notes", formData);
         loadNotes();
@@ -200,9 +430,64 @@ function MainPage() {
     },
   });
 
+  const renderNote = (note: Note) => {
+    const isPdf = note.filename.toLowerCase().endsWith(".pdf");
+    return (
+      <li
+        key={note.id}
+        onClick={() => handleOpenNote(note)}
+        className={`file-item clickable notes-layout-${preferences.notes_view} notes-detail-${preferences.notes_detail}`}
+      >
+        <div className="file-info">
+          <span className="file-name">{note.filename}</span>
+          <span
+            className={`status-badge ${
+              isPdf || note.status === "done"
+                ? "status-done"
+                : "status-pending"
+            }`}
+          >
+            {isPdf ? "PDF" : note.status === "done" ? "Готово" : "Ошибка OCR"}
+          </span>
+          <select
+            className="note-subject-select"
+            aria-label={`Предмет для конспекта ${note.filename}`}
+            value={note.subject || DEFAULT_SUBJECT}
+            onClick={(event) => event.stopPropagation()}
+            onChange={(event) => {
+              event.stopPropagation();
+              void handleAssignSubject(note, event.target.value);
+            }}
+          >
+            <option value={DEFAULT_SUBJECT}>{DEFAULT_SUBJECT}</option>
+            {subjects.map((subject) => (
+              <option key={subject.id} value={subject.name}>
+                {subject.name}
+              </option>
+            ))}
+          </select>
+        </div>
+        <button
+          type="button"
+          onClick={(event) => handleDelete(note.id, event)}
+          className="btn-icon"
+          title="Удалить конспект"
+          aria-label={`Удалить конспект ${note.filename}`}
+        >
+          ×
+        </button>
+      </li>
+    );
+  };
+
   const handleDelete = async (id: number, e: React.MouseEvent) => {
     e.stopPropagation();
-    if (!window.confirm("Точно удалить этот конспект?")) return;
+    if (
+      preferences.confirm_delete &&
+      !window.confirm("Точно удалить этот конспект?")
+    ) {
+      return;
+    }
     try {
       await api.delete(`/notes/${id}`);
       if (selectedNote?.id === id) closeViewer();
@@ -227,26 +512,14 @@ function MainPage() {
     <div className="app-container">
       
 <style>{`
-  :root {
-    --primary: #818cf8;
-    --primary-hover: #6366f1;
-    --bg-gradient: linear-gradient(135deg, #0f172a 0%, #111827 100%);
-    --card-bg: #1e293b;
-    --text-main: #f1f5f9;
-    --text-muted: #cbd5e1;
-    --border-color: #334155;
-    --danger: #f87171;
-    --success: #34d399;
-  }
-
   * {
     box-sizing: border-box;
   }
 
   body {
     margin: 0;
-    background: #0f172a;
-    color: var(--text-main);
+    background: var(--brand-paper);
+    color: var(--brand-text);
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     min-height: 100vh;
   }
@@ -256,7 +529,7 @@ function MainPage() {
     flex-direction: column;
     min-height: 100vh;
     background: var(--bg-gradient);
-    color: var(--text-main);
+    color: var(--brand-text);
   }
 
   .header {
@@ -370,10 +643,6 @@ function MainPage() {
     color: #f1f5f9;
   }
 
-  .file-info span {
-    color: #f1f5f9 !important;
-  }
-
   .status-badge {
     font-size: 11px;
     padding: 4px 10px;
@@ -383,8 +652,8 @@ function MainPage() {
   }
 
   .status-done {
-    background: #064e3b;
-    color: #6ee7b7;
+    background: rgba(117, 70, 216, 0.16);
+    color: var(--brand-lavender);
   }
 
   .status-pending {
@@ -610,8 +879,29 @@ function MainPage() {
 
 
       <header className="header">
-        <div className="header-logo">📚 OCR Конспекты</div>
+        <a className="header-logo" href="/" aria-label="Конспектолог — главная">
+          <span className="brand-mark" aria-hidden="true">
+            <BookOpen size={20} />
+          </span>
+          <span>Конспектолог</span>
+        </a>
         <nav className="header-actions" aria-label="Основная навигация">
+          <button
+            type="button"
+            className={`nav-link${activeSection === "notes" ? " is-active" : ""}`}
+            onClick={() => setActiveSection("notes")}
+            aria-current={activeSection === "notes" ? "page" : undefined}
+          >
+            Конспекты
+          </button>
+          <button
+            type="button"
+            className={`nav-link${activeSection === "subjects" ? " is-active" : ""}`}
+            onClick={() => setActiveSection("subjects")}
+            aria-current={activeSection === "subjects" ? "page" : undefined}
+          >
+            Предметы
+          </button>
           <button type="button" onClick={() => setShowFaq(true)} className="btn-secondary">
             <CircleHelp size={17} aria-hidden="true" /> Помощь
           </button>
@@ -627,45 +917,297 @@ function MainPage() {
       </header>
 
       <main className="main-content">
-        <div {...getRootProps()} className={`dropzone ${isDragActive ? 'active' : ''}`}>
-          <input {...getInputProps()} />
-          {loading ? (
-            <><div className="spinner"></div><p className="dropzone-text" style={{ color: 'var(--primary)' }}>Загружаем файл...</p></>
-          ) : (
-            <><div style={{ fontSize: 45, marginBottom: 10 }}>✨</div><p className="dropzone-text">{isDragActive ? "Отпускайте, я готов!" : "Перетащите PDF или картинку сюда"}</p><p style={{ fontSize: 13, color: '#94a3b8', marginTop: 5 }}>или нажмите для выбора файла</p></>
-          )}
-        </div>
+        <section className="workspace-intro">
+          <p className="workspace-kicker">ВАШЕ УЧЕБНОЕ ПРОСТРАНСТВО</p>
+          <h1>{activeSection === "notes" ? "Ваши конспекты" : "Предметы"}</h1>
+          <p>
+            {activeSection === "notes"
+              ? "Загружайте записи, распознавайте текст и сохраняйте важные пометки."
+              : "Соберите конспекты по предметам и быстро находите нужное."}
+          </p>
+        </section>
 
-        <h3 className="files-title" id="notes-list" ref={notesHeadingRef}>
-          История загрузок
-        </h3>
+        {activeSection === "notes" ? (
+          <>
+            <section className="upload-card" aria-label="Загрузка конспекта">
+              <div className="upload-card-heading">
+                <div>
+                  <p className="section-kicker">НОВАЯ ЗАПИСЬ</p>
+                  <h2>Добавить конспект</h2>
+                  <p className="muted-copy">
+                    Поддерживаются изображения JPG, PNG, WEBP и документы PDF.
+                  </p>
+                </div>
+                <label className="subject-control">
+                  <span>Сохранить в предмет</span>
+                  <select
+                    value={selectedUploadSubject}
+                    onChange={(event) =>
+                      setSelectedUploadSubject(event.target.value)
+                    }
+                    disabled={subjectsLoading || loading}
+                  >
+                    <option value={DEFAULT_SUBJECT}>{DEFAULT_SUBJECT}</option>
+                    {subjects.map((subject) => (
+                      <option key={subject.id} value={subject.name}>
+                        {subject.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+              <div
+                {...getRootProps()}
+                className={`dropzone${isDragActive ? " active" : ""}`}
+              >
+                <input {...getInputProps()} />
+                <span className="upload-icon" aria-hidden="true">
+                  <Plus size={25} />
+                </span>
+                {loading ? (
+                  <>
+                    <div className="spinner" />
+                    <p className="dropzone-text">Загружаем конспект…</p>
+                  </>
+                ) : (
+                  <>
+                    <p className="dropzone-text">
+                      {isDragActive
+                        ? "Отпустите файл, чтобы загрузить"
+                        : "Перетащите файл сюда"}
+                    </p>
+                    <p className="dropzone-hint">
+                      или нажмите, чтобы выбрать на устройстве
+                    </p>
+                  </>
+                )}
+              </div>
+            </section>
 
-        {isInitialLoading ? (
-          <div><div className="skeleton"></div><div className="skeleton"></div><div className="skeleton"></div></div>
-        ) : notes.length === 0 ? (
-          <div style={{ textAlign: 'center', padding: '40px 0', color: 'var(--text-muted)' }}>
-            <div style={{ fontSize: 40, marginBottom: 10 }}>📭</div>
-            <p>Здесь пока пусто. Загрузите свой первый конспект!</p>
-          </div>
+            <section className="notes-section" aria-labelledby="notes-list">
+              <div className="section-heading">
+                <div>
+                  <p className="section-kicker">БИБЛИОТЕКА</p>
+                  <h2 className="files-title" id="notes-list" ref={notesHeadingRef}>
+                    История конспектов
+                  </h2>
+                </div>
+                <span className="count-pill">
+                  {isInitialLoading ? "…" : `${notes.length} записей`}
+                </span>
+              </div>
+
+              {subjectError && (
+                <p className="inline-error" role="alert">
+                  {subjectError}
+                </p>
+              )}
+              {isInitialLoading ? (
+                <div className="loading-list" aria-label="Загрузка конспектов">
+                  <div className="skeleton" />
+                  <div className="skeleton" />
+                  <div className="skeleton" />
+                </div>
+              ) : notes.length === 0 ? (
+                <div className="empty-state">
+                  <span className="empty-state-icon" aria-hidden="true">
+                    <BookOpen size={25} />
+                  </span>
+                  <h3>Здесь пока пусто</h3>
+                  <p>Добавьте первый конспект — он появится в этой библиотеке.</p>
+                </div>
+              ) : (
+                <>
+                  <ul
+                    className={`file-list notes-view-${preferences.notes_view} notes-density-${preferences.card_density}`}
+                  >
+                    {displayedNotes.map(renderNote)}
+                  </ul>
+                  {displayedNotes.length < sortedNotes.length && (
+                    <button
+                      type="button"
+                      className="notes-load-more"
+                      onClick={() =>
+                        setVisibleNoteCount((count) =>
+                          count + preferences.notes_per_page,
+                        )
+                      }
+                    >
+                      Показать ещё{" "}
+                      {Math.min(
+                        preferences.notes_per_page,
+                        sortedNotes.length - displayedNotes.length,
+                      )}
+                    </button>
+                  )}
+                </>
+              )}
+            </section>
+          </>
         ) : (
-          <ul className="file-list">
-            {notes.map((n) => {
-              const isPdf = n.filename.toLowerCase().endsWith(".pdf");
-              return (
-                <li key={n.id} onClick={() => handleOpenNote(n)} className="file-item clickable">
-                  <div className="file-info">
-                    <span>{isPdf ? "📄" : "📝"} {n.filename}</span>
-                    <span className={`status-badge ${isPdf || n.status === "done" ? "status-done" : "status-pending"}`}>
-                      {isPdf ? "PDF" : n.status === "done" ? "Готово" : "Ошибка OCR"}
-                    </span>
+          <section className="subjects-workspace" aria-labelledby="subjects-title">
+            <form className="subject-form" onSubmit={handleCreateSubject}>
+              <label htmlFor="new-subject-name">
+                <span className="section-kicker">НОВЫЙ РАЗДЕЛ</span>
+                <span className="subject-form-title">Создать предмет</span>
+              </label>
+              <input
+                id="new-subject-name"
+                value={subjectName}
+                onChange={(event) => setSubjectName(event.target.value)}
+                placeholder="Например, История"
+                maxLength={80}
+                required
+              />
+              <button
+                type="submit"
+                className="btn-primary"
+                disabled={isCreatingSubject}
+              >
+                <Plus size={17} aria-hidden="true" />
+                {isCreatingSubject ? "Создаём…" : "Добавить предмет"}
+              </button>
+            </form>
+
+            {subjectError && (
+              <p className="inline-error" role="alert">
+                {subjectError}
+              </p>
+            )}
+
+            <div className="section-heading subjects-heading">
+              <div>
+                <p className="section-kicker">ВАШИ КОЛЛЕКЦИИ</p>
+                <h2 id="subjects-title">Все предметы</h2>
+              </div>
+              <span className="count-pill">{subjects.length} предметов</span>
+            </div>
+
+            {subjectsLoading ? (
+              <div className="loading-list" aria-label="Загрузка предметов">
+                <div className="skeleton" />
+              </div>
+            ) : subjects.length === 0 ? (
+              <div className="empty-state">
+                <span className="empty-state-icon" aria-hidden="true">
+                  <BookOpen size={25} />
+                </span>
+                <h3>Создайте первый предмет</h3>
+                <p>После этого можно будет распределять по нему загруженные записи.</p>
+              </div>
+            ) : (
+              <div className="subject-grid">
+                {subjects.map((subject) => {
+                  const count = notes.filter(
+                    (note) => note.subject === subject.name,
+                  ).length;
+                  return (
+                    <button
+                      type="button"
+                      key={subject.id}
+                      className={`subject-card${
+                        selectedSubject?.id === subject.id ? " is-active" : ""
+                      }`}
+                      onClick={() => {
+                        setSelectedSubject(subject);
+                        setShowSubjectCandidates(false);
+                      }}
+                      aria-pressed={selectedSubject?.id === subject.id}
+                    >
+                      <span className="subject-card-icon" aria-hidden="true">
+                        <BookOpen size={20} />
+                      </span>
+                      <span className="subject-card-copy">
+                        <strong>{subject.name}</strong>
+                        <small>
+                          {count} {count === 1 ? "конспект" : "конспектов"}
+                        </small>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {selectedSubject && (
+              <section className="subject-detail" aria-labelledby="selected-subject-title">
+                <div className="section-heading">
+                  <div>
+                    <p className="section-kicker">ПОДБОРКА</p>
+                    <h2 id="selected-subject-title">{selectedSubject.name}</h2>
                   </div>
-                  <button onClick={(e) => handleDelete(n.id, e)} className="btn-icon" title="Удалить">🗑️</button>
-                </li>
-              );
-            })}
-          </ul>
+                  <button
+                    type="button"
+                    className="btn-secondary"
+                    onClick={() =>
+                      setShowSubjectCandidates((shown) => !shown)
+                    }
+                  >
+                    {showSubjectCandidates
+                      ? "Скрыть список"
+                      : "Добавить конспект"}
+                  </button>
+                </div>
+                {showSubjectCandidates && (
+                  <ul className="candidate-list">
+                    {notes.filter(
+                      (note) => note.subject !== selectedSubject.name,
+                    ).length === 0 ? (
+                      <li className="candidate-empty">
+                        Все конспекты уже находятся в этом предмете.
+                      </li>
+                    ) : (
+                      notes
+                        .filter(
+                          (note) => note.subject !== selectedSubject.name,
+                        )
+                        .map((note) => (
+                          <li key={note.id}>
+                            <span>{note.filename}</span>
+                            <button
+                              type="button"
+                              className="text-button"
+                              onClick={() =>
+                                void handleAssignSubject(
+                                  note,
+                                  selectedSubject.name,
+                                )
+                              }
+                            >
+                              Переместить сюда
+                            </button>
+                          </li>
+                        ))
+                    )}
+                  </ul>
+                )}
+                <h3 className="files-title">Конспекты по предмету</h3>
+                {notes.filter(
+                  (note) => note.subject === selectedSubject.name,
+                ).length === 0 ? (
+                  <p className="muted-copy">
+                    Пока нет конспектов. Добавьте существующие или выберите этот
+                    предмет при загрузке нового.
+                  </p>
+                ) : (
+                  <ul className="file-list">
+                    {notes
+                      .filter(
+                        (note) => note.subject === selectedSubject.name,
+                      )
+                      .map(renderNote)}
+                  </ul>
+                )}
+              </section>
+            )}
+          </section>
         )}
       </main>
+
+      <footer className="app-footer">
+        <span className="footer-brand">Конспектолог</span>
+        <span>Ваши записи, собранные в одном месте.</span>
+      </footer>
 
       {selectedNote && !selectedNote.filename.toLowerCase().endsWith(".pdf") && !showOcrEditor && (
         <DocumentEditor
@@ -736,7 +1278,11 @@ function MainPage() {
       {showFaq && <FAQ onClose={() => setShowFaq(false)} />}
       {showAccount && (
         <AccountDashboard
-          email={userEmail}
+          email={profile?.email ?? userEmail}
+          username={profile?.username ?? null}
+          isProfileLoading={isProfileLoading}
+          profileLoadError={profileLoadError}
+          onSaveProfile={handleSaveProfile}
           notes={notes}
           isNotesLoading={isInitialLoading}
           annotationCount={annotationCount}
@@ -749,6 +1295,7 @@ function MainPage() {
             setShowFaq(true);
           }}
           onRetryAnnotations={retryAnnotationStats}
+          confirmLogout={preferences.confirm_logout}
           onLogout={() => {
             setShowAccount(false);
             logout();
@@ -762,13 +1309,15 @@ function MainPage() {
 export default function App() {
   return (
     <AuthProvider>
-      <BrowserRouter>
-        <Routes>
-          <Route path="/login" element={<Login />} />
-          <Route path="/" element={<MainPage />} />
-          <Route path="*" element={<Navigate to="/" />} />
-        </Routes>
-      </BrowserRouter>
+      <PreferencesProvider>
+        <BrowserRouter>
+          <Routes>
+            <Route path="/login" element={<Login />} />
+            <Route path="/" element={<MainPage />} />
+            <Route path="*" element={<Navigate to="/" />} />
+          </Routes>
+        </BrowserRouter>
+      </PreferencesProvider>
     </AuthProvider>
   );
 }

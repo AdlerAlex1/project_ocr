@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { createPortal } from "react-dom";
 import {
   ArrowRight,
   BarChart3,
@@ -14,10 +15,15 @@ import {
   X,
 } from "lucide-react";
 import type { Note } from "./editor/editor.types";
+import InterfaceSettingsPanel from "./InterfaceSettingsPanel";
 import "./account.css";
 
 interface AccountDashboardProps {
   email: string | null;
+  username: string | null;
+  isProfileLoading: boolean;
+  profileLoadError: string | null;
+  onSaveProfile: (email: string, username: string) => Promise<void>;
   notes: Note[];
   isNotesLoading: boolean;
   annotationCount: number | null;
@@ -27,6 +33,7 @@ interface AccountDashboardProps {
   onOpenNotes: () => void;
   onOpenFaq: () => void;
   onRetryAnnotations: () => void;
+  confirmLogout: boolean;
   onLogout: () => void;
 }
 
@@ -53,6 +60,10 @@ interface DailyNoteStats {
 
 export default function AccountDashboard({
   email,
+  username,
+  isProfileLoading,
+  profileLoadError,
+  onSaveProfile,
   notes,
   isNotesLoading,
   annotationCount,
@@ -62,16 +73,22 @@ export default function AccountDashboard({
   onOpenNotes,
   onOpenFaq,
   onRetryAnnotations,
+  confirmLogout,
   onLogout,
 }: AccountDashboardProps) {
   const [confirmingLogout, setConfirmingLogout] = useState(false);
   const [dailyPeriod, setDailyPeriod] = useState<DailyPeriod>(14);
+  const [profileEmail, setProfileEmail] = useState(email ?? "");
+  const [profileUsername, setProfileUsername] = useState(username ?? "");
+  const [isSavingProfile, setIsSavingProfile] = useState(false);
+  const [profileSaveError, setProfileSaveError] = useState<string | null>(null);
+  const [profileSaveSuccess, setProfileSaveSuccess] = useState<string | null>(null);
   const [today] = useState(() => {
     const date = new Date();
     date.setHours(0, 0, 0, 0);
     return date;
   });
-  const displayName = email?.split("@")[0] || "Пользователь";
+  const displayName = username || email?.split("@")[0] || "Пользователь";
   const initials = displayName.slice(0, 2).toLocaleUpperCase("ru-RU");
   const imageNotes = notes.filter(
     (note) => !note.filename.toLowerCase().endsWith(".pdf"),
@@ -115,6 +132,10 @@ export default function AccountDashboard({
 
     return days.reverse();
   }, [dailyPeriod, notes, today]);
+  const maxDailyNoteCount = Math.max(
+    1,
+    ...dailyNoteStats.map((stats) => stats.total),
+  );
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -127,8 +148,46 @@ export default function AccountDashboard({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [confirmingLogout, onClose]);
 
+  useEffect(() => {
+    setProfileEmail(email ?? "");
+    setProfileUsername(username ?? "");
+  }, [email, username]);
+
   const noteCount = (count: number) =>
     isNotesLoading ? "…" : formatCount(count);
+
+  const handleProfileSubmit = async (
+    event: FormEvent<HTMLFormElement>,
+  ) => {
+    event.preventDefault();
+    const nextEmail = profileEmail.trim();
+    const nextUsername = profileUsername.trim();
+    if (!/^[A-Za-z0-9_]{3,20}$/.test(nextUsername)) {
+      setProfileSaveError(
+        "Username: от 3 до 20 символов — латинские буквы, цифры и подчёркивание.",
+      );
+      setProfileSaveSuccess(null);
+      return;
+    }
+
+    setIsSavingProfile(true);
+    setProfileSaveError(null);
+    setProfileSaveSuccess(null);
+    try {
+      await onSaveProfile(nextEmail, nextUsername);
+      setProfileEmail(nextEmail);
+      setProfileUsername(nextUsername);
+      setProfileSaveSuccess("Изменения профиля сохранены.");
+    } catch (error: unknown) {
+      setProfileSaveError(
+        error instanceof Error
+          ? error.message
+          : "Не удалось сохранить изменения профиля.",
+      );
+    } finally {
+      setIsSavingProfile(false);
+    }
+  };
 
   return (
     <div
@@ -153,7 +212,7 @@ export default function AccountDashboard({
               {initials}
             </div>
             <div className="account-greeting">
-              <p className="account-eyebrow">ЛИЧНЫЙ КАБИНЕТ</p>
+              <p className="account-eyebrow">КОНСПЕКТОЛОГ · ЛИЧНЫЙ КАБИНЕТ</p>
               <h1 id="account-title">Добро пожаловать, {displayName}!</h1>
               <p>{email ?? "Пользователь"}</p>
             </div>
@@ -263,36 +322,107 @@ export default function AccountDashboard({
               </p>
             ) : (
               <>
-                <div className="account-daily-table-wrap">
-                  <table className="account-daily-table">
-                    <thead>
-                      <tr>
-                        <th scope="col">Дата</th>
-                        <th scope="col">Загружено</th>
-                        <th scope="col">Распознано</th>
-                        <th scope="col">Ошибки OCR</th>
-                        <th scope="col">PDF</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {dailyNoteStats.map((stats) => (
-                        <tr key={getLocalDateKey(stats.date)}>
-                          <th scope="row">
-                            {stats.date.toLocaleDateString("ru-RU", {
-                              weekday: "short",
-                              day: "numeric",
-                              month: "short",
-                            })}
-                          </th>
-                          <td>{formatCount(stats.total)}</td>
-                          <td>{formatCount(stats.recognized)}</td>
-                          <td>{formatCount(stats.errors)}</td>
-                          <td>{formatCount(stats.pdf)}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+                <div className="account-daily-chart-wrap">
+                  <div
+                    className="account-daily-chart"
+                    role="list"
+                    aria-label="Количество загруженных конспектов по дням"
+                  >
+                    {dailyNoteStats.map((stats) => {
+                      const pending = Math.max(
+                        0,
+                        stats.total -
+                          stats.recognized -
+                          stats.errors -
+                          stats.pdf,
+                      );
+                      const barHeight =
+                        (stats.total / maxDailyNoteCount) * 100;
+                      const dateLabel = stats.date.toLocaleDateString(
+                        "ru-RU",
+                        { day: "numeric", month: "short" },
+                      );
+                      const accessibleDate = stats.date.toLocaleDateString(
+                        "ru-RU",
+                        { weekday: "long", day: "numeric", month: "long" },
+                      );
+
+                      return (
+                        <div
+                          key={getLocalDateKey(stats.date)}
+                          className="account-daily-chart-column"
+                          role="listitem"
+                          aria-label={`${accessibleDate}: всего ${formatCount(stats.total)}, распознано ${formatCount(stats.recognized)}, ошибок OCR ${formatCount(stats.errors)}, PDF ${formatCount(stats.pdf)}, в обработке ${formatCount(pending)}.`}
+                        >
+                          <span
+                            className="account-daily-chart-value"
+                            aria-hidden="true"
+                          >
+                            {formatCount(stats.total)}
+                          </span>
+                          <div
+                            className="account-daily-chart-plot"
+                            aria-hidden="true"
+                          >
+                            <div
+                              className="account-daily-chart-bar"
+                              style={{ height: `${barHeight}%` }}
+                            >
+                              {stats.recognized > 0 && (
+                                <span
+                                  className="account-daily-chart-segment account-daily-chart-recognized"
+                                  style={{ flexGrow: stats.recognized }}
+                                />
+                              )}
+                              {stats.errors > 0 && (
+                                <span
+                                  className="account-daily-chart-segment account-daily-chart-errors"
+                                  style={{ flexGrow: stats.errors }}
+                                />
+                              )}
+                              {stats.pdf > 0 && (
+                                <span
+                                  className="account-daily-chart-segment account-daily-chart-pdf"
+                                  style={{ flexGrow: stats.pdf }}
+                                />
+                              )}
+                              {pending > 0 && (
+                                <span
+                                  className="account-daily-chart-segment account-daily-chart-pending"
+                                  style={{ flexGrow: pending }}
+                                />
+                              )}
+                            </div>
+                          </div>
+                          <span
+                            className="account-daily-chart-label"
+                            aria-hidden="true"
+                          >
+                            {dateLabel}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
+                <ul className="account-daily-legend" aria-label="Обозначения диаграммы">
+                  <li>
+                    <span className="account-daily-legend-dot account-daily-chart-recognized" />
+                    Распознано
+                  </li>
+                  <li>
+                    <span className="account-daily-legend-dot account-daily-chart-errors" />
+                    Ошибки OCR
+                  </li>
+                  <li>
+                    <span className="account-daily-legend-dot account-daily-chart-pdf" />
+                    PDF
+                  </li>
+                  <li>
+                    <span className="account-daily-legend-dot account-daily-chart-pending" />
+                    В обработке
+                  </li>
+                </ul>
                 {notesWithoutDateCount > 0 && (
                   <p className="account-daily-note">
                     Без даты создания: {formatCount(notesWithoutDateCount)}.
@@ -328,7 +458,7 @@ export default function AccountDashboard({
               <UserRound size={20} aria-hidden="true" />
               <span>
                 <strong>Профиль</strong>
-                <small>Логин аккаунта</small>
+                <small>Настройки профиля</small>
               </span>
               <ArrowRight size={17} aria-hidden="true" />
             </a>
@@ -358,18 +488,80 @@ export default function AccountDashboard({
             <section className="account-info-card" id="account-profile">
               <div className="account-info-heading">
                 <UserRound size={19} aria-hidden="true" />
-                <h2>Профиль</h2>
+                <h2>Настройки профиля</h2>
               </div>
               <dl className="account-profile-list">
                 <div>
-                  <dt>Логин (email)</dt>
+                  <dt>Текущая почта</dt>
                   <dd>{email ?? "Не удалось определить из токена"}</dd>
                 </div>
+                <div>
+                  <dt>Текущий username</dt>
+                  <dd>{username || "Не задан"}</dd>
+                </div>
               </dl>
-              <p className="account-muted">
-                Имя и дата регистрации не предоставляются текущими данными
-                аккаунта. Изменение email через сайт не поддерживается.
-              </p>
+              <form className="account-profile-form" onSubmit={handleProfileSubmit}>
+                <label>
+                  <span>Электронная почта</span>
+                  <input
+                    type="email"
+                    name="email"
+                    autoComplete="email"
+                    maxLength={254}
+                    required
+                    value={profileEmail}
+                    onChange={(event) => setProfileEmail(event.target.value)}
+                    disabled={isProfileLoading || isSavingProfile}
+                  />
+                </label>
+                <label>
+                  <span>Username</span>
+                  <input
+                    type="text"
+                    name="username"
+                    autoComplete="username"
+                    minLength={3}
+                    maxLength={20}
+                    pattern="[A-Za-z0-9_]{3,20}"
+                    title="От 3 до 20 символов: латинские буквы, цифры и подчёркивание."
+                    placeholder="Например, student_01"
+                    required
+                    value={profileUsername}
+                    onChange={(event) => setProfileUsername(event.target.value)}
+                    disabled={isProfileLoading || isSavingProfile}
+                  />
+                </label>
+                <p className="account-profile-hint">
+                  Username: 3–20 символов, латинские буквы, цифры и
+                  подчёркивание. Подтверждение почты не требуется.
+                </p>
+                {profileLoadError && (
+                  <p className="account-profile-error" role="alert">
+                    {profileLoadError}
+                  </p>
+                )}
+                {profileSaveError && (
+                  <p className="account-profile-error" role="alert">
+                    {profileSaveError}
+                  </p>
+                )}
+                {profileSaveSuccess && (
+                  <p className="account-profile-success" role="status">
+                    {profileSaveSuccess}
+                  </p>
+                )}
+                <button
+                  className="account-save-profile-button"
+                  type="submit"
+                  disabled={isProfileLoading || isSavingProfile}
+                >
+                  {isSavingProfile
+                    ? "Сохраняем…"
+                    : isProfileLoading
+                      ? "Загружаем профиль…"
+                      : "Сохранить изменения"}
+                </button>
+              </form>
             </section>
 
             <section className="account-info-card" id="account-settings">
@@ -377,9 +569,7 @@ export default function AccountDashboard({
                 <Settings size={19} aria-hidden="true" />
                 <h2>Настройки</h2>
               </div>
-              <p className="account-muted">
-                Настройки интерфейса в приложении пока не предусмотрены.
-              </p>
+              <InterfaceSettingsPanel />
             </section>
           </div>
 
@@ -391,7 +581,10 @@ export default function AccountDashboard({
             <button
               type="button"
               className="account-logout-button"
-              onClick={() => setConfirmingLogout(true)}
+              onClick={() => {
+                if (confirmLogout) setConfirmingLogout(true);
+                else onLogout();
+              }}
             >
               <LogOut size={18} aria-hidden="true" />
               Выйти из аккаунта
@@ -399,7 +592,7 @@ export default function AccountDashboard({
           </section>
         </div>
 
-        {confirmingLogout && (
+        {confirmingLogout && createPortal(
           <div className="account-confirm-overlay" role="presentation">
             <section
               className="account-confirm-dialog"
@@ -430,7 +623,8 @@ export default function AccountDashboard({
                 </button>
               </div>
             </section>
-          </div>
+          </div>,
+          document.body,
         )}
       </section>
     </div>

@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import axios, { type AxiosInstance } from "axios";
-import { CircleHelp, Download, FileImage, X } from "lucide-react";
+import { CircleHelp, Download, Eye, EyeOff, FileImage, X } from "lucide-react";
 import EditorCanvas, { type EditorCanvasHandle } from "./EditorCanvas";
 import EditorToolbar from "./EditorToolbar";
+import { usePreferences } from "../../PreferencesContext";
 import type {
   AnnotationPayload,
   EditorHistoryState,
@@ -86,6 +87,18 @@ export default function DocumentEditor({
   onOpenFaq,
   onReturnToOcr,
 }: DocumentEditorProps) {
+  const {
+    preferences,
+    isLoaded: arePreferencesLoaded,
+    updatePreferences,
+  } = usePreferences();
+  const initialTool = preferences.remember_editor_tool
+    ? preferences.last_editor_tool
+    : preferences.default_editor_tool;
+  const initialColor =
+    initialTool === "marker" ? preferences.marker_color : preferences.pen_color;
+  const initialWidth =
+    initialTool === "marker" ? preferences.marker_width : preferences.pen_width;
   const [fileUrl, setFileUrl] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -98,24 +111,41 @@ export default function DocumentEditor({
   const [saveStatus, setSaveStatus] = useState<SaveStatus>("loading");
   const [saveError, setSaveError] = useState<string | null>(null);
   const [isClosing, setIsClosing] = useState(false);
-  const [color, setColor] = useState("#111827");
-  const [strokeWidth, setStrokeWidth] = useState(4);
+  const [color, setColor] = useState(initialColor);
+  const [strokeWidth, setStrokeWidth] = useState(initialWidth);
   const [fontSize, setFontSize] = useState(24);
   const [bold, setBold] = useState(false);
-  const [activeTool, setActiveTool] = useState<EditorTool>("pen");
-  const [zoom, setZoom] = useState(1);
+  const [activeTool, setActiveTool] = useState<EditorTool>(initialTool);
+  const [zoom, setZoom] = useState(preferences.editor_zoom / 100);
   const [hasSelection, setHasSelection] = useState(false);
   const [history, setHistory] = useState<EditorHistoryState>({
     canUndo: false,
     canRedo: false,
   });
   const canvasRef = useRef<EditorCanvasHandle>(null);
+  const editorPreferencesAppliedRef = useRef(false);
   const latestAnnotationsRef = useRef<AnnotationPayload | null>(null);
   const annotationRevisionRef = useRef(0);
   const isDirtyRef = useRef(false);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
   const isClosingRef = useRef(false);
+
+  useEffect(() => {
+    if (!arePreferencesLoaded || editorPreferencesAppliedRef.current) return;
+    editorPreferencesAppliedRef.current = true;
+    const tool = preferences.remember_editor_tool
+      ? preferences.last_editor_tool
+      : preferences.default_editor_tool;
+    setActiveTool(tool);
+    setColor(
+      tool === "marker" ? preferences.marker_color : preferences.pen_color,
+    );
+    setStrokeWidth(
+      tool === "marker" ? preferences.marker_width : preferences.pen_width,
+    );
+    setZoom(preferences.editor_zoom / 100);
+  }, [arePreferencesLoaded, preferences]);
 
   const saveAnnotations = useCallback(
     async (payload: AnnotationPayload, revision: number): Promise<boolean> => {
@@ -219,6 +249,23 @@ export default function DocumentEditor({
   const handleSelectionChange = useCallback((selected: boolean) => {
     setHasSelection(selected);
   }, []);
+
+  const handleToolChange = useCallback(
+    (tool: EditorTool) => {
+      setActiveTool(tool);
+      if (tool === "pen") {
+        setColor(preferences.pen_color);
+        setStrokeWidth(preferences.pen_width);
+      } else if (tool === "marker") {
+        setColor(preferences.marker_color);
+        setStrokeWidth(preferences.marker_width);
+      }
+      if (preferences.remember_editor_tool) {
+        updatePreferences({ last_editor_tool: tool });
+      }
+    },
+    [preferences, updatePreferences],
+  );
 
   const handleCanvasReady = useCallback(() => {
     if (!isDirtyRef.current) setSaveStatus("saved");
@@ -368,6 +415,33 @@ export default function DocumentEditor({
             </button>
             <button
               type="button"
+              className="editor-toolbar-toggle"
+              onClick={() =>
+                updatePreferences({
+                  show_editor_toolbar: !preferences.show_editor_toolbar,
+                })
+              }
+              aria-label={
+                preferences.show_editor_toolbar
+                  ? "Скрыть панель инструментов"
+                  : "Показать панель инструментов"
+              }
+              aria-pressed={preferences.show_editor_toolbar}
+              title={
+                preferences.show_editor_toolbar
+                  ? "Скрыть панель инструментов"
+                  : "Показать панель инструментов"
+              }
+              disabled={isClosing}
+            >
+              {preferences.show_editor_toolbar ? (
+                <EyeOff size={18} aria-hidden="true" />
+              ) : (
+                <Eye size={18} aria-hidden="true" />
+              )}
+            </button>
+            <button
+              type="button"
               className="editor-download-button"
               onClick={() => void handleDownloadPng()}
               disabled={
@@ -419,26 +493,28 @@ export default function DocumentEditor({
         )}
 
         <div className="document-editor-layout">
-          <EditorToolbar
-            activeTool={activeTool}
-            color={color}
-            strokeWidth={strokeWidth}
-            fontSize={fontSize}
-            bold={bold}
-            zoom={zoom}
-            history={history}
-            hasSelection={hasSelection}
-            onToolChange={setActiveTool}
-            onColorChange={setColor}
-            onStrokeWidthChange={setStrokeWidth}
-            onFontSizeChange={setFontSize}
-            onBoldChange={setBold}
-            onZoomChange={setZoom}
-            onUndo={() => canvasRef.current?.undo()}
-            onRedo={() => canvasRef.current?.redo()}
-            onDeleteSelected={() => canvasRef.current?.deleteSelected()}
-            onReturnToOcr={handleReturnToOcr}
-          />
+          {preferences.show_editor_toolbar && (
+            <EditorToolbar
+              activeTool={activeTool}
+              color={color}
+              strokeWidth={strokeWidth}
+              fontSize={fontSize}
+              bold={bold}
+              zoom={zoom}
+              history={history}
+              hasSelection={hasSelection}
+              onToolChange={handleToolChange}
+              onColorChange={setColor}
+              onStrokeWidthChange={setStrokeWidth}
+              onFontSizeChange={setFontSize}
+              onBoldChange={setBold}
+              onZoomChange={setZoom}
+              onUndo={() => canvasRef.current?.undo()}
+              onRedo={() => canvasRef.current?.redo()}
+              onDeleteSelected={() => canvasRef.current?.deleteSelected()}
+              onReturnToOcr={handleReturnToOcr}
+            />
+          )}
 
           <main className="document-editor-workspace">
             {isLoading || !annotationsLoaded ? (

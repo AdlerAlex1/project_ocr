@@ -10,14 +10,15 @@ from typing import Any
 
 from PIL import Image, UnidentifiedImageError
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
 from app.database import get_session
 from app.api.auth import get_current_user
-from app.models import Note, NoteAsset, NoteAnnotation, User
+from app.models import Note, NoteAsset, NoteAnnotation, Subject, User
 from app.ocr import recognize_image
 
 
@@ -37,6 +38,8 @@ MAX_FILE_SIZE = 10 * 1024 * 1024
 MAX_IMAGE_PIXELS = 40_000_000
 MAX_ANNOTATION_BYTES = 10 * 1024 * 1024
 MAX_ANNOTATION_OBJECTS = 5_000
+DEFAULT_SUBJECT = "Без предмета"
+MAX_SUBJECT_NAME_LENGTH = 80
 ANNOTATION_OBJECT_TYPES = {
     "Path",
     "IText",
@@ -55,6 +58,19 @@ router = APIRouter()
 
 class NoteUpdate(BaseModel):
     text: str
+
+
+class SubjectCreate(BaseModel):
+    name: str
+
+
+class SubjectRead(BaseModel):
+    id: int
+    name: str
+
+
+class NoteSubjectUpdate(BaseModel):
+    subject: str
 
 
 class NoteAnnotationPayload(BaseModel):
@@ -192,6 +208,32 @@ def get_user_note(note_id: int, session: Session, current_user: User) -> Note:
     return note
 
 
+def get_owned_subject_name(
+    subject_name: str,
+    session: Session,
+    current_user: User,
+) -> str:
+    normalized_name = subject_name.strip()
+    if normalized_name == DEFAULT_SUBJECT:
+        return DEFAULT_SUBJECT
+    if not normalized_name or len(normalized_name) > MAX_SUBJECT_NAME_LENGTH:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Название предмета должно содержать от 1 до {MAX_SUBJECT_NAME_LENGTH} символов",
+        )
+
+    subject = session.exec(
+        select(Subject).where(
+            Subject.user_id == current_user.id,
+            Subject.name == normalized_name,
+        )
+    ).first()
+    if subject is None:
+        raise HTTPException(status_code=404, detail="Предмет не найден")
+
+    return subject.name
+
+
 @router.get("/notes")
 async def list_notes(
     session: Session = Depends(get_session),
@@ -205,12 +247,60 @@ async def list_notes(
     return [serialize_note(note) for note in notes]
 
 
-@router.post("/notes")
-async def upload_note(
-    file: UploadFile = File(...),
+@router.get("/subjects", response_model=list[SubjectRead])
+async def list_subjects(
     session: Session = Depends(get_session),
     current_user: User = Depends(get_current_user),
 ):
+    subjects = session.exec(
+        select(Subject)
+        .where(Subject.user_id == current_user.id)
+        .order_by(Subject.name)
+    ).all()
+    return subjects
+
+
+@router.post("/subjects", response_model=SubjectRead, status_code=201)
+async def create_subject(
+    data: SubjectCreate,
+    session: Session = Depends(get_session),
+    current_user: User = Depends(get_current_user),
+):
+    name = data.name.strip()
+    if (
+        not name
+        or len(name) > MAX_SUBJECT_NAME_LENGTH
+        or name == DEFAULT_SUBJECT
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail=f"Укажите название предмета длиной до {MAX_SUBJECT_NAME_LENGTH} символов",
+        )
+
+    subject = Subject(name=name, user_id=current_user.id)
+    try:
+        session.add(subject)
+        session.commit()
+        session.refresh(subject)
+    except IntegrityError:
+        session.rollback()
+        raise HTTPException(status_code=409, detail="Такой предмет уже существует")
+    except Exception:
+        session.rollback()
+        logger.exception("Ошибка создания предмета")
+        raise HTTPException(status_code=500, detail="Не удалось создать предмет")
+
+    return subject
+
+
+@router.post("/notes")
+async def upload_note(
+    file: UploadFile = File(...),
+    subject: str = Form(default=DEFAULT_SUBJECT),
+    session: Session = Depends(get_session),
+    current_user: User = Depends(get_current_user),
+):
+    subject_name = get_owned_subject_name(subject, session, current_user)
     filename = file.filename or "upload"
     suffix = Path(filename).suffix.lower()
     content = await file.read()
@@ -233,7 +323,7 @@ async def upload_note(
             text=None,
             status="pdf",
             user_id=current_user.id,
-            subject="Без предмета",
+            subject=subject_name,
             created_at=created_at,
         )
 
@@ -318,7 +408,7 @@ async def upload_note(
         text=full_text,
         status=status_,
         user_id=current_user.id,
-        subject="Без предмета",
+        subject=subject_name,
         created_at=created_at,
     )
 
@@ -513,6 +603,28 @@ async def update_note(
         "status": note.status,
         "subject": note.subject,
     }
+
+
+@router.patch("/notes/{note_id}/subject")
+async def update_note_subject(
+    note_id: int,
+    data: NoteSubjectUpdate,
+    session: Session = Depends(get_session),
+    current_user: User = Depends(get_current_user),
+):
+    note = get_user_note(note_id, session, current_user)
+    note.subject = get_owned_subject_name(data.subject, session, current_user)
+
+    try:
+        session.add(note)
+        session.commit()
+        session.refresh(note)
+    except Exception:
+        session.rollback()
+        logger.exception("Ошибка изменения предмета для записи %s", note_id)
+        raise HTTPException(status_code=500, detail="Не удалось изменить предмет конспекта")
+
+    return serialize_note(note)
 
 
 @router.delete("/notes/{note_id}")

@@ -1,11 +1,14 @@
 
 import os
+import re
 from datetime import datetime, timedelta
 
 from jose import JWTError, jwt
 from passlib.context import CryptContext
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
+from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 from pydantic import BaseModel, EmailStr
 
@@ -70,6 +73,21 @@ class RegisterRequest(BaseModel):
     password: str
 
 
+class ProfileUpdate(BaseModel):
+    email: EmailStr
+    username: str
+
+
+class UserProfile(BaseModel):
+    email: str
+    username: str | None
+
+
+class ProfileUpdateResponse(UserProfile):
+    access_token: str
+    token_type: str = "bearer"
+
+
 @router.post("/register", tags=["auth"])
 async def register(
     req: RegisterRequest,
@@ -107,11 +125,16 @@ async def login_for_access_token(
     form_data: OAuth2PasswordRequestForm = Depends(),
     session: Session = Depends(get_session),
 ):
-    email = form_data.username.lower().strip()
+    identifier = form_data.username.strip()
 
-    user = session.exec(
-        select(User).where(User.email == email)
-    ).first()
+    if "@" in identifier:
+        user = session.exec(
+            select(User).where(User.email == identifier.lower())
+        ).first()
+    else:
+        user = session.exec(
+            select(User).where(User.username == identifier.lower())
+        ).first()
 
     if not user or not verify_password(
         form_data.password,
@@ -119,7 +142,7 @@ async def login_for_access_token(
     ):
         raise HTTPException(
             status_code=401,
-            detail="Неверный email или пароль",
+            detail="Неверный логин или пароль.",
             headers={"WWW-Authenticate": "Bearer"},
         )
 
@@ -131,3 +154,81 @@ async def login_for_access_token(
         "access_token": access_token,
         "token_type": "bearer"
     }
+
+
+@router.get("/users/me", response_model=UserProfile, tags=["profile"])
+async def read_current_profile(
+    current_user: User = Depends(get_current_user),
+):
+    return UserProfile(
+        email=current_user.email,
+        username=current_user.username,
+    )
+
+
+@router.patch(
+    "/users/me",
+    response_model=ProfileUpdateResponse,
+    tags=["profile"],
+)
+async def update_current_profile(
+    data: ProfileUpdate,
+    current_user: User = Depends(get_current_user),
+    session: Session = Depends(get_session),
+):
+    email = str(data.email).strip().lower()
+    username = data.username.strip()
+    if not re.fullmatch(r"[A-Za-z0-9_]{3,20}", username):
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "Username должен содержать от 3 до 20 символов: "
+                "латинские буквы, цифры и подчёркивание."
+            ),
+        )
+
+    email_owner = session.exec(
+        select(User).where(
+            func.lower(User.email) == email,
+            User.id != current_user.id,
+        )
+    ).first()
+    if email_owner:
+        raise HTTPException(
+            status_code=409,
+            detail="Этот email уже используется другим пользователем.",
+        )
+
+    username_owner = session.exec(
+        select(User).where(
+            User.username == username,
+            User.id != current_user.id,
+        )
+    ).first()
+    if username_owner:
+        raise HTTPException(
+            status_code=409,
+            detail="Этот username уже занят.",
+        )
+
+    current_user.email = email
+    current_user.username = username
+    session.add(current_user)
+    try:
+        session.commit()
+    except IntegrityError as error:
+        session.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="Email или username уже занят другим пользователем.",
+        ) from error
+    session.refresh(current_user)
+
+    access_token = create_access_token(
+        data={"sub": current_user.email, "user_id": current_user.id}
+    )
+    return ProfileUpdateResponse(
+        email=current_user.email,
+        username=current_user.username,
+        access_token=access_token,
+    )

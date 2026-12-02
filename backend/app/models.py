@@ -1,13 +1,42 @@
 from datetime import datetime, timezone
 from typing import Optional
+from sqlalchemy import Column, String, Text, UniqueConstraint
 from sqlmodel import Field, SQLModel
+
 
 class User(SQLModel, table=True):
     __tablename__ = "users"
 
     id: Optional[int] = Field(default=None, primary_key=True)
     email: str = Field(unique=True, index=True)
+    username: Optional[str] = Field(
+        default=None,
+        sa_column=Column(
+            "username",
+            String(collation="NOCASE"),
+            nullable=True,
+            unique=True,
+            index=True,
+        ),
+    )
     hashed_password: str
+
+
+class UserSettings(SQLModel, table=True):
+    __tablename__ = "user_settings"
+
+    user_id: int = Field(foreign_key="users.id", primary_key=True)
+    settings_json: str = Field(sa_column=Column(Text, nullable=False))
+
+
+class Subject(SQLModel, table=True):
+    __tablename__ = "subjects"
+    __table_args__ = (UniqueConstraint("user_id", "name"),)
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    name: str = Field(index=True, max_length=80)
+    user_id: int = Field(foreign_key="users.id", index=True)
+
 
 class Note(SQLModel, table=True):
     __tablename__ = "notes"

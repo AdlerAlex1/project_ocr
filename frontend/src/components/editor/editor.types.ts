@@ -7,6 +7,11 @@ export interface Note {
   created_at?: string | null;
 }
 
+export interface Subject {
+  id: number;
+  name: string;
+}
+
 export type EditorTool =
   | "pen"
   | "marker"

@@ -1,6 +1,6 @@
 from sqlalchemy import inspect, text
 from sqlmodel import create_engine, Session
-from app.models import User, Note, NoteAsset, NoteAnnotation
+from app.models import User, UserSettings, Subject, Note, NoteAsset, NoteAnnotation
 
 # Для продакшена меняй на postgresql://user:pass@host/db
 SQLALCHEMY_DATABASE_URL = "sqlite:///./site_ocr.db"
@@ -22,3 +22,16 @@ with engine.begin() as connection:
     }
     if "created_at" not in note_columns:
         connection.execute(text("ALTER TABLE notes ADD COLUMN created_at DATETIME"))
+
+    if "users" in inspect(connection).get_table_names():
+        user_columns = {
+            column["name"] for column in inspect(connection).get_columns("users")
+        }
+        if "username" not in user_columns:
+            connection.execute(text("ALTER TABLE users ADD COLUMN username VARCHAR"))
+        connection.execute(
+            text(
+                "CREATE UNIQUE INDEX IF NOT EXISTS ix_users_username "
+                "ON users (username COLLATE NOCASE)"
+            )
+        )
