@@ -1,0 +1,140 @@
+.login-page,
+.login-page * {
+  box-sizing: border-box;
+}
+
+.login-page {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background:
+    radial-gradient(ellipse at 18% 12%, rgba(28, 117, 105, 0.11), transparent 38%),
+    radial-gradient(ellipse at 85% 90%, rgba(231, 173, 93, 0.12), transparent 34%),
+    linear-gradient(135deg, #f8faf7 0%, #edf3ee 100%);
+  color: #173630;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+.login-card {
+  width: min(100%, 400px);
+  padding: 36px;
+  border: 1px solid #e2e9e5;
+  border-radius: 22px;
+  background: rgba(255, 255, 255, 0.96);
+  box-shadow: 0 24px 70px rgba(22, 57, 48, 0.12);
+}
+
+.login-brand {
+  margin: 0 0 28px;
+  color: #173630;
+  font-size: 24px;
+  font-weight: 760;
+  letter-spacing: -0.04em;
+  text-align: center;
+}
+
+.login-title {
+  margin: 0 0 28px;
+  color: #173630;
+  font-size: 22px;
+  font-weight: 650;
+  text-align: center;
+}
+
+.login-label {
+  display: block;
+  margin: 0 0 8px;
+  color: #53675f;
+  font-size: 14px;
+  font-weight: 550;
+}
+
+.login-input {
+  width: 100%;
+  min-height: 46px;
+  margin: 0 0 20px;
+  padding: 11px 13px;
+  border: 1px solid #d5e0da;
+  border-radius: 9px;
+  outline: none;
+  background: #ffffff;
+  color: #173630;
+  font: inherit;
+  transition: border-color 160ms ease, box-shadow 160ms ease;
+}
+
+.login-input:focus {
+  border-color: #1c7569;
+  box-shadow: 0 0 0 3px rgba(28, 117, 105, 0.14);
+}
+
+.login-error {
+  margin: -4px 0 18px;
+  color: #a33e3e;
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.login-submit {
+  width: 100%;
+  min-height: 46px;
+  padding: 11px 16px;
+  border: 0;
+  border-radius: 9px;
+  background: #1c7569;
+  color: #fff;
+  font: inherit;
+  font-size: 16px;
+  font-weight: 650;
+  cursor: pointer;
+  transition: background-color 160ms ease, transform 160ms ease;
+}
+
+.login-submit:hover:not(:disabled) {
+  transform: translateY(-1px);
+  background: #14594f;
+}
+
+.login-submit:focus-visible,
+.login-switch-button:focus-visible {
+  outline: 2px solid #63a98b;
+  outline-offset: 3px;
+}
+
+.login-submit:disabled {
+  cursor: wait;
+  opacity: 0.7;
+}
+
+.login-switch {
+  margin: 22px 0 0;
+  color: #64736e;
+  font-size: 14px;
+  text-align: center;
+}
+
+.login-switch-button {
+  padding: 4px;
+  border: 0;
+  background: transparent;
+  color: #1c7569;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.login-switch-button:hover {
+  color: #14594f;
+}
+
+@media (max-width: 480px) {
+  .login-page {
+    padding: 16px;
+  }
+
+  .login-card {
+    padding: 28px 22px;
+    border-radius: 16px;
+  }
+}

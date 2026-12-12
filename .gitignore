@@ -1,0 +1,36 @@
+# macOS
+.DS_Store
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+
+# Виртуальные окружения
+venv/
+.venv/
+env/
+ENV/
+
+# Базы данных
+*.db
+*.sqlite
+*.sqlite3
+
+# Загруженные файлы
+backend/uploads/
+
+# Секреты и ключи
+.env
+*.env
+authorized_key.json
+*.json.key
+credentials.json
+
+# IDE
+.vscode/
+.idea/
+
+# Прочее
+ModelFile
