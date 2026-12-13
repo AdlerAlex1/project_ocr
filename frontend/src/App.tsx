@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import axios from "axios";
 import { BookOpen, CircleHelp, Plus, UserRound } from "lucide-react";
@@ -10,6 +10,7 @@ import "./App.css";
 import Login from "./Login";
 import AccountDashboard from "./components/AccountDashboard";
 import FAQ from "./components/FAQ";
+import ImagePreview from "./components/ImagePreview";
 import DocumentEditor from "./components/editor/DocumentEditor";
 import type {
   Note,
@@ -90,6 +91,7 @@ function MainPage() {
   const [selectedNote, setSelectedNote] = useState<Note | null>(null);
   const [isEditing, setIsEditing] = useState(false);
   const [showOcrEditor, setShowOcrEditor] = useState(false);
+  const [showImagePreview, setShowImagePreview] = useState(false);
   const [showFaq, setShowFaq] = useState(false);
   const [showAccount, setShowAccount] = useState(false);
   const [annotationCount, setAnnotationCount] = useState<number | null>(null);
@@ -151,15 +153,15 @@ function MainPage() {
     [token],
   );
 
-  const loadNotes = () => {
+  const loadNotes = useCallback(() => {
     setIsInitialLoading(true);
     api.get<Note[]>("/notes")
       .then((res) => setNotes(res.data))
       .catch(() => logout())
       .finally(() => setIsInitialLoading(false));
-  };
+  }, [api, logout]);
 
-  const loadSubjects = () => {
+  const loadSubjects = useCallback(() => {
     setSubjectsLoading(true);
     api.get<Subject[]>("/subjects")
       .then(({ data }) => {
@@ -170,7 +172,7 @@ function MainPage() {
         setSubjectError(getApiError(error, "Не удалось загрузить предметы."));
       })
       .finally(() => setSubjectsLoading(false));
-  };
+  }, [api]);
 
   useEffect(() => {
     if (!token) navigate("/login");
@@ -178,7 +180,7 @@ function MainPage() {
       loadNotes();
       loadSubjects();
     }
-  }, [api, token]);
+  }, [loadNotes, loadSubjects, navigate, token]);
 
   useEffect(() => {
     if (!arePreferencesLoaded) return;
@@ -378,11 +380,13 @@ function MainPage() {
     setSelectedNote(null);
     setIsEditing(false);
     setShowOcrEditor(false);
+    setShowImagePreview(false);
   };
 
   const handleOpenNote = async (note: Note) => {
     const isPdf = note.filename.toLowerCase().endsWith(".pdf");
     setIsEditing(false);
+    setShowImagePreview(false);
     setShowOcrEditor(!isPdf);
     setSelectedNote(note);
 
@@ -396,7 +400,7 @@ function MainPage() {
           if (oldUrl) URL.revokeObjectURL(oldUrl);
           return url;
         });
-      } catch (error) {
+      } catch {
         setSelectedNote(null);
         alert("Не удалось открыть PDF-файл");
       }
@@ -492,7 +496,7 @@ function MainPage() {
       await api.delete(`/notes/${id}`);
       if (selectedNote?.id === id) closeViewer();
       loadNotes();
-    } catch (error) {
+    } catch {
       alert("Ошибка удаления");
     }
   };
@@ -503,7 +507,7 @@ function MainPage() {
       await api.patch(`/notes/${selectedNote.id}`, { text: selectedNote.text });
       setNotes(notes.map(n => n.id === selectedNote.id ? selectedNote : n));
       setIsEditing(false);
-    } catch (error) {
+    } catch {
       alert("Ошибка сохранения");
     }
   };
@@ -1226,13 +1230,22 @@ function MainPage() {
               <h2 className="modal-title">{selectedNote.filename}</h2>
               <div className="modal-header-actions">
                 {!selectedNote.filename.toLowerCase().endsWith(".pdf") && (
-                  <button
-                    type="button"
-                    onClick={() => setShowOcrEditor(false)}
-                    className="btn-secondary"
-                  >
-                    Редактировать изображение
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setShowImagePreview(true)}
+                      className="btn-secondary"
+                    >
+                      Предпросмотр изображения
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowOcrEditor(false)}
+                      className="btn-secondary"
+                    >
+                      Редактировать изображение
+                    </button>
+                  </>
                 )}
                 <button
                   type="button"
@@ -1274,6 +1287,16 @@ function MainPage() {
           </div>
         </div>
       )}
+
+      {selectedNote &&
+        showImagePreview &&
+        !selectedNote.filename.toLowerCase().endsWith(".pdf") && (
+          <ImagePreview
+            note={selectedNote}
+            api={api}
+            onClose={() => setShowImagePreview(false)}
+          />
+        )}
 
       {showFaq && <FAQ onClose={() => setShowFaq(false)} />}
       {showAccount && (
